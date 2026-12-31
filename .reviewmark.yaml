@@ -299,6 +299,19 @@ reviews:
       - "src/DemaConsulting.FileScope/Paths/PortableName.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Paths/PortableNameTests.cs"  # unit tests
 
+  # FileScope-Paths-NativeComponent Review (one per unit)
+  - id: FileScope-Paths-NativeComponent
+    title: Review that FileScope NativeComponent Implementation is Correct
+    context:
+      - "docs/design/file-scope/paths.md"
+      - "docs/reqstream/file-scope/paths.yaml"
+    paths:
+      - "docs/reqstream/file-scope/paths/native-component.yaml"  # unit requirements
+      - "docs/design/file-scope/paths/native-component.md"  # unit design
+      - "docs/verification/file-scope/paths/native-component.md"  # unit verification
+      - "src/DemaConsulting.FileScope/Paths/NativeComponent.cs"  # unit source
+      - "test/DemaConsulting.FileScope.Tests/Paths/NativeComponentTests.cs"  # unit tests
+
   # FileScope-Primitives-FileSystemPrimitives Review (one per unit)
   - id: FileScope-Primitives-FileSystemPrimitives
     title: Review that FileScope FileSystemPrimitives Implementation is Correct

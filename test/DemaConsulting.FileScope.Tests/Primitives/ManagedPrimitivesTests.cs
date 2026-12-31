@@ -755,4 +755,74 @@ public class ManagedPrimitivesTests
         Assert.Equal("NEW", File.ReadAllText(tree.R("f.txt")));
         Assert.Equal(["f.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
     }
+
+    /// <summary>
+    ///     Validates that the name-based fallback refuses a name that is not one component before it builds a path (a
+    ///     '.', '..', or separator would otherwise name another entry), a name over the limit, and, on Windows, a name
+    ///     that Win32 path handling would rewrite (a trailing dot or space), and that nothing is changed.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_NameCalls_InvalidNames_RefusedAndNothingChanged()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("keep.txt", "KEEP");
+        tree.Write("sub/inner.txt", "INNER");
+        var primitives = ManagedPrimitives.Instance;
+        using var root = primitives.OpenRoot(tree.Root);
+        var expected = primitives.StatChild(root, "keep.txt")!;
+        using var source = primitives.CreateFile(root, "source.txt", CreatePermissions.Default).Handle!;
+        var names = new List<(string Name, PathFault Fault)>
+        {
+            (string.Empty, PathFault.InvalidName),
+            (".", PathFault.InvalidName),
+            ("..", PathFault.InvalidName),
+            ("sub/inner.txt", PathFault.InvalidName),
+            ("keep.txt\0.x", PathFault.InvalidName),
+            (new string('a', 256), PathFault.TooLong),
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            names.AddRange([("keep.txt.", PathFault.InvalidName), ("keep.txt ", PathFault.InvalidName), (@"sub\inner.txt", PathFault.InvalidName), ("keep.txt:s", PathFault.InvalidName)]);
+        }
+
+        // Act / Assert
+        Assert.Multiple(names.Select(entry => (Action)(() =>
+        {
+            var (name, fault) = entry;
+            var calls = new Action[]
+            {
+                () => primitives.OpenChild(root, name, OpenIntent.ReadFile),
+                () => primitives.ReadLink(root, name),
+                () => primitives.StatChild(root, name),
+                () => primitives.CreateFile(root, name, CreatePermissions.Default),
+                () => primitives.CreateFolder(root, name),
+                () => primitives.DeleteChild(root, name),
+                () => primitives.DeleteName(root, name, expected),
+                () => primitives.DeleteTreeEntry(root, name),
+                () => primitives.DeleteEmptyFolder(root, name),
+                () => primitives.ReplaceName(root, source, "source.txt", name),
+                () => primitives.MoveName(root, "keep.txt", root, name, expected, null),
+                () => primitives.MoveName(root, name, root, "moved.txt", expected, null),
+            };
+            Assert.All(calls, call => Assert.Equal(fault, Assert.Throws<PathException>(call).Fault));
+        })).ToArray());
+
+        // Assert: nothing changed
+        Assert.Equal("KEEP", File.ReadAllText(tree.R("keep.txt")));
+        Assert.Equal("INNER", File.ReadAllText(tree.R("sub/inner.txt")));
+        Assert.Equal(
+            ["keep.txt", "source.txt", "sub"],
+            Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that a full path with a NUL is refused before it is opened.
+    /// </summary>
+    [Fact]
+    public void ManagedPrimitives_OpenRoot_NulInPath_InvalidName()
+    {
+        // Act / Assert
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => ManagedPrimitives.Instance.OpenRoot("/work\0/secret")).Fault);
+    }
 }

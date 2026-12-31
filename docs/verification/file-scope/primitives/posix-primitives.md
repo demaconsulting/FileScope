@@ -186,3 +186,19 @@ and a failed directory read is an error instead of a short listing.
     with each file intent of `OpenChild`, and through `TryKernelResolve` (where it opens) reads at the offset it is
     given, twice, and a read stream over it seeks to the end: `O_NONBLOCK` from the open is cleared, so .NET 11 does not
     read the handle at its own file position (regression of the conditional deletion's inspection stream on .NET 11).
+- `FileScope-Primitives-PosixPrimitives-NameContract`:
+  - `PosixPrimitives_NameCalls_InvalidNames_RefusedAndNothingChanged` (Ubuntu and macOS) - an empty name, `.`, `..`, a
+    separator, a NUL, an unpaired surrogate (`InvalidName`), and names of 256 bytes (`TooLong`) are refused by every
+    call that takes a name, and nothing is created, opened, or removed.
+  - `PosixPrimitives_Name255BytesAndSupplementary_RoundTrip` (Ubuntu and macOS) - a name of exactly 255 bytes and a name
+    of supplementary characters are created, listed, found, and removed as they are.
+- `FileScope-Primitives-PosixPrimitives-StrictNames`:
+  - `PosixPrimitives_DecodeName_ValidAndInvalidUtf8_EachInvalidByteEscapedNeverReplaced` - valid UTF-8 is decoded as it
+    is; a lone continuation byte, a truncated or overlong sequence, and an encoded surrogate are each byte escaped as
+    U+DC00 plus the byte, never U+FFFD (every platform).
+  - `PosixPrimitives_ListNames_InvalidUtf8Name_ListedAsUnpairedSurrogateAndNeverSentBack` (Ubuntu) - a folder created
+    with the byte 0xFF in its name is listed as `bad` and U+DCFF (also with entry types ignored, where its kind stays
+    unknown), `PathKey.TryPrepare` refuses it, and `OpenChild` and `DeleteEmptyFolder` refuse it with `InvalidName`.
+  - `PosixPrimitives_ReadLink_LongTarget_ReadWhole` (Ubuntu) - a link target of about 3,000 bytes is read whole. A
+    target longer than 4,096 bytes cannot be made on Linux or macOS (their limits are 4,095 and 1,023 bytes), so the
+    error for an over-long target is not reachable by a test.

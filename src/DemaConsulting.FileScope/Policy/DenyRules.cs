@@ -37,10 +37,11 @@ internal sealed class DenyRules
     public const string UnprovableHint = "the path cannot be proved free of denied names (a deny pattern is set)";
 
     /// <summary>
-    ///     The hint of a refusal of a name that has no normalized form (an unpaired surrogate or U+FFFE): it cannot be
-    ///     matched in normalization form C, so no pattern can be proved not to match it.
+    ///     The hint of a refusal of a name that has no normalized form (an unpaired surrogate or U+FFFE, which on Linux
+    ///     and macOS is also how bytes that are not valid UTF-8 are listed): it cannot be matched in normalization form
+    ///     C, so no pattern can be proved not to match it.
     /// </summary>
-    public const string UnnormalizableHint = "a name contains an unpaired surrogate or U+FFFE, so it cannot be matched against the deny patterns and is refused (a deny pattern is set)";
+    public const string UnnormalizableHint = "a name contains an unpaired surrogate, U+FFFE or, on Linux and macOS, bytes that are not valid UTF-8, so it cannot be matched against the deny patterns and is refused (a deny pattern is set)";
 
     /// <summary>The hint of a refusal of a name shaped like a short (8.3) alias where an alias could reach a denied name.</summary>
     public const string AliasHint = "a name shaped like a short (8.3) alias is refused while deny patterns are set, because it could name a denied entry";

@@ -79,6 +79,33 @@ public class LinkCreatorTests
     }
 
     /// <summary>
+    ///     Validates that a junction target that does not fit the 16-bit length fields of a reparse buffer (which hold at
+    ///     most 16 KiB) is refused with a reason, never cast to a wrapped length that would describe another target, and
+    ///     that the folder stays an ordinary folder.
+    /// </summary>
+    [Fact]
+    public void LinkCreator_TrySetJunction_OversizedTarget_RefusedNoWrap()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "junctions exist only on Windows");
+
+        // Arrange: a target of 40,000 characters is 80,008 bytes of substitute name, which a 16-bit cast would wrap
+        using var scratch = ScratchDirectory.Create("fs-test-");
+        var folder = scratch.PathOf("j");
+        Directory.CreateDirectory(folder);
+
+        // Act
+        var tooLong = LinkCreator.TrySetJunction(folder, @"C:\" + new string('a', 40_000), out var reason);
+        var justTooLong = LinkCreator.TrySetJunction(folder, @"C:\" + new string('a', 8_300), out var justReason);
+
+        // Assert
+        Assert.False(tooLong);
+        Assert.Contains("too long", reason, StringComparison.Ordinal);
+        Assert.False(justTooLong);
+        Assert.Contains("too long", justReason, StringComparison.Ordinal);
+        Assert.Equal(0, (int)(File.GetAttributes(folder) & FileAttributes.ReparsePoint));
+    }
+
+    /// <summary>
     ///     Validates that a junction to a target that does not exist is created and dangles, as loop fixtures need.
     /// </summary>
     [Fact]

@@ -19,4 +19,7 @@ package FileScope_PosixPrimitives {
 
     // The POSIX lexical rules it reports.
     dependency PosixPrimitives to FileScope_PathSyntax::PathSyntax;
+
+    // The native name contract it enforces before every system call.
+    dependency PosixPrimitives to FileScope_NativeComponent::NativeComponent;
 }

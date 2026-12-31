@@ -139,3 +139,16 @@ sections:
                 tests:
                   - "macos@MacPrimitives_FlushFolder_FullFsync_Succeeds"
                   - "macos@MacPrimitives_ClassifyFullFsyncFailure_MacErrors_RetryFallBackOrReport"
+
+              - id: FileScope-Primitives-MacPrimitives-KernelResolveNames
+                title: >-
+                  On macOS the MacPrimitives unit shall not give the kernel's whole-path resolve a relative path with an
+                  empty, '.', '..', invalid, or over-long component, a leading separator, or an empty path, and shall defer
+                  such a path to the component walk, shall check the name given to a metadata lookup and to a create like
+                  any other name, and shall not confirm a reported real path that cannot be sent as it is.
+                justification: |
+                  The kernel resolves every component of the string; a component that was not decided on must never reach
+                  it. A real path reported with an unpaired surrogate would be checked under a substituted spelling, so it
+                  names no file.
+                tests:
+                  - "macos@PosixPrimitives_TryKernelResolve_InvalidComponent_Defers"

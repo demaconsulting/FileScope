@@ -162,3 +162,7 @@ operation opens an entry outside the folder it was given.
     handle without a native file handle throws `InvalidOperationException`.
 - `FileScope-Primitives-FileFacts` also covers the public file identity: see *FileId* for its unit tests, which read the
   identity of hard links and links through these primitives.
+- `FileScope-Primitives-NameContract`:
+  - `PrimitivesSubsystem_NameContract_EveryImplementation_InvalidNamesRefusedValidNamesWork` - see
+    *FileSystemPrimitives*: every implementation of the platform, and the managed one, refuses the same invalid names
+    before any system call.

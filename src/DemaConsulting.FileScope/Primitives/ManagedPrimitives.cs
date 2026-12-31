@@ -59,6 +59,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public FsHandle OpenRoot(string fullyQualifiedPath)
     {
         ArgumentNullException.ThrowIfNull(fullyQualifiedPath);
+        NativeComponent.RequireFullPath(fullyQualifiedPath, PathRules.Current);
 
         // Follow links in the trusted path and remember the entry by its final real path
         var info = Resolve(new FileInfo(fullyQualifiedPath));
@@ -86,7 +87,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var path = Path.Join(PathOf(folder), name);
         FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
@@ -135,7 +136,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public string? ReadLink(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var path = Path.Join(PathOf(folder), name);
         FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
@@ -220,7 +221,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var path = Path.Join(PathOf(folder), name);
         if (NameExists(path))
@@ -261,7 +262,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public ChangeStatus CreateFolder(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var parent = PathOf(folder);
         var path = Path.Join(parent, name);
@@ -295,8 +296,8 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(sourceName);
-        ArgumentNullException.ThrowIfNull(destinationName);
+        RequireName(sourceName);
+        RequireName(destinationName);
 
         var parent = PathOf(folder);
         File.Move(Path.Join(parent, sourceName), Path.Join(parent, destinationName), overwrite: true);
@@ -327,9 +328,9 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
         ChildMetadata? replacing)
     {
         ArgumentNullException.ThrowIfNull(sourceFolder);
-        ArgumentNullException.ThrowIfNull(sourceName);
+        RequireName(sourceName);
         ArgumentNullException.ThrowIfNull(destinationFolder);
-        ArgumentNullException.ThrowIfNull(destinationName);
+        RequireName(destinationName);
 
         var from = Path.Join(PathOf(sourceFolder), sourceName);
         var to = Path.Join(PathOf(destinationFolder), destinationName);
@@ -412,7 +413,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteChild(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var path = Path.Join(PathOf(folder), name);
         if (!NameExists(path))
@@ -460,7 +461,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteTreeEntry(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var path = Path.Join(PathOf(folder), name);
         if (!NameExists(path))
@@ -518,7 +519,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var path = Path.Join(PathOf(folder), name);
         if (!NameExists(path))
@@ -570,7 +571,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(expected);
 
@@ -649,7 +650,7 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
     public ChildMetadata? StatChild(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var path = Path.Join(PathOf(folder), name);
         FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
@@ -720,6 +721,20 @@ internal sealed class ManagedPrimitives : IFileSystemPrimitives
 
         return info is DirectoryInfo ? EntryKind.Folder : EntryKind.File;
     }
+
+    /// <summary>
+    ///     Validates a name before it is joined to a folder path, the contract at the boundary of every call here.
+    /// </summary>
+    /// <remarks>
+    ///     Every name is validated as a proposed one (<see cref="NameUse.New"/>): this backend builds Win32 paths on
+    ///     Windows, which remove a trailing dot or space silently, so a name that ends with one would act on another
+    ///     name than the one that was decided on, as would an embedded separator or a '.' or '..' name when the path is
+    ///     joined.
+    /// </remarks>
+    /// <param name="name">The name.</param>
+    /// <returns>The same name.</returns>
+    /// <exception cref="PathException">Thrown when the name does not satisfy the contract.</exception>
+    private static void RequireName(string name) => NativeComponent.Require(name, PathRules.Current, NameUse.New);
 
     /// <summary>
     ///     Returns the path a managed handle refers to.

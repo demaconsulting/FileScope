@@ -324,3 +324,11 @@ root):
   allowed otherwise); the hint says a root and a holder are never moved, replaced, or deleted; a folder that holds no
   root, another file, and a free name (`null`) are allowed; a null path throws `ArgumentNullException`; and the follow
   mode, which has no roots, allows every entry.
+- `FileScope-Policy-AccessEvaluator-NameContract`:
+  - `AccessEvaluator_CheckWritten_ComponentContract_RefusedInEveryMode` - under both rule sets and in every link mode, a
+    component of 256 bytes or 32,779 units is `TooLong`, a wildcard character on Windows and an unpaired surrogate on
+    Linux and macOS are `InvalidName`, a component of exactly 255 is allowed, and `.` and `..` components are not
+    names.
+  - `AccessEvaluator_CheckName_UnnormalizableNameWithDenyPatterns_DeniedWithHint` - with deny patterns a name with no
+    normalized form is `Denied` with the unnormalizable hint, without deny patterns it is `InvalidName`, an over-long
+    name stays `TooLong`, a NUL stays `InvalidName`, and an ordinary name is allowed.

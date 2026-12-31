@@ -7,6 +7,41 @@ namespace DemaConsulting.FileScope.Tests.Policy;
 public class PolicySubsystemTests
 {
     /// <summary>
+    ///     Validates that the policy checks every component of a written path against the native name contract in every
+    ///     link mode, before anything is looked up, decided on, or changed: a name over the limit is refused with TooLong
+    ///     by the non-throwing and the throwing forms alike, nothing is created, and a name at the limit works.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_NameContract_EveryLinkMode_OverlongAndInvalidNamesRefusedBeforeAnyChange()
+    {
+        foreach (var mode in new[] { LinkMode.Follow, LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("docs/a.txt", "A");
+            using var scope = tree.OpenScope(mode);
+            var overlong = "docs/" + new string('x', 256);
+            var atLimit = "docs/" + new string('y', 255);
+
+            // Act
+            var read = scope.TryReadAllText(overlong, out _, out var readDecision);
+            var write = scope.TryWriteAllText(overlong, "X", out var writeDecision);
+            var folder = scope.TryCreateFolder("docs/" + new string('z', 256) + "/sub", out _, out var folderDecision);
+            var okWrite = scope.TryWriteAllText(atLimit, "Y", out var okDecision);
+            var thrown = Assert.Throws<PathException>(() => scope.WriteAllText(overlong, "X"));
+
+            // Assert
+            Assert.False(read || write || folder, mode.ToString());
+            Assert.Equal(PathFault.TooLong, readDecision.Fault);
+            Assert.Equal(PathFault.TooLong, writeDecision.Fault);
+            Assert.Equal(PathFault.TooLong, folderDecision.Fault);
+            Assert.Equal(PathFault.TooLong, thrown.Fault);
+            Assert.True(okWrite && okDecision.IsAllowed, mode.ToString());
+            Assert.Equal(["a.txt", new string('y', 255)], Directory.GetFileSystemEntries(tree.R("docs")).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        }
+    }
+
+    /// <summary>
     ///     Validates that the non-throwing existence checks answer a missing entry as false with an allowed decision, and
     ///     answer a refused path (outside the roots, a link in a blocking scope) as not answered with the refusal,
     ///     through the walker and the scope's decisions.

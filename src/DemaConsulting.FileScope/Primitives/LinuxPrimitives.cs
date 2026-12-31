@@ -240,6 +240,14 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
             return KernelResult.Defer;
         }
 
+        // The kernel resolves the whole string: every component must satisfy the name contract, or the kernel could act
+        // on a path other than the one that was decided on; the component walk, which validates each name and refuses
+        // the invalid one, decides instead
+        if (NativeComponent.CheckRelativePath(relative, PathRules.Posix) != PathFault.None)
+        {
+            return KernelResult.Defer;
+        }
+
         // Block refuses every link; within lets the kernel follow links that stay beneath the root. Neither crosses a
         // mount point: a crossing fails with EXDEV and defers to the walk, which classifies every folder it passes,
         // so a file system mounted inside a root is never entered without its locality being checked
@@ -332,7 +340,7 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
     protected override StatResult? StatAt(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
         var buffer = new byte[256];
         return folder.Use(dir => CallFStatAt((int)dir, name, buffer, AtSymlinkNoFollow | AtNoAutomount)) == 0
             ? ParseStat(buffer, _arm64)
@@ -449,7 +457,7 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
 
         // The kernel appends " (deleted)" once the opened name was removed; that name no longer exists, so no path
         // is reported (fail closed: a live file whose name really ends with " (deleted)" is refused too)
-        var path = Encoding.UTF8.GetString(buffer, 0, (int)length);
+        var path = DecodeName(buffer.AsSpan(0, (int)length));
         return path.EndsWith(DeletedMarker, StringComparison.Ordinal) ? null : path;
     }
 
@@ -539,6 +547,8 @@ internal sealed partial class LinuxPrimitives : PosixPrimitives
         try
         {
             var number = arm64 ? StatxSyscallArm64 : StatxSyscallX64;
+            // The empty path is the AT_EMPTY_PATH query of the descriptor itself: it takes no caller-supplied name, so it
+            // bypasses the name contract (NativeComponent) by construction
             return LinuxNative.Statx(number, fd, string.Empty, AtEmptyPath, StatxMountId, buffer) == 0
                 ? ParseStatxMountId(buffer)
                 : null;

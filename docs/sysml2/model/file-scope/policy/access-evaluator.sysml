@@ -32,6 +32,9 @@ package FileScope_AccessEvaluator {
     dependency AccessEvaluator to PathErrors;
     dependency AccessEvaluator to FileSystemPrimitives;
 
+    // The native name contract that every component of a written path is checked against before a decision uses it.
+    dependency AccessEvaluator to FileScope_NativeComponent::NativeComponent;
+
     // The deny patterns: the rules that match the key of a real path, a name, or a subtree and that scan a subtree.
     dependency AccessEvaluator to DenyRules;
 }

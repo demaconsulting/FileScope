@@ -880,7 +880,8 @@ internal static class SecurityMatrixExecutor
                 .Replace("{other}", OtherFolder ?? "{other}", StringComparison.Ordinal)
                 .Replace("{high}", "\uD800", StringComparison.Ordinal)
                 .Replace("{low}", "\uDC00", StringComparison.Ordinal)
-                .Replace("{fffe}", "\uFFFE", StringComparison.Ordinal);
+                .Replace("{fffe}", "\uFFFE", StringComparison.Ordinal)
+                .Replace("{overlong}", new string('x', 32768), StringComparison.Ordinal);
             return expanded == text ? text : expanded.Replace('/', Path.DirectorySeparatorChar);
         }
     }

@@ -185,6 +185,30 @@ and nothing is moved; a read-only destination file is not overridden (`AccessDen
 semantics. Moving a folder into its own subtree is decided by identity above this unit before the operating system is
 asked; the system itself would deny it.
 
+#### Name Contract
+
+Every public call that takes a name validates it first with *NativeComponent* (decision A1): an existing name for
+`OpenChild`, `ReadLink`, `StatChild`, `DeleteChild`, `DeleteName`, `DeleteTreeEntry`, `DeleteEmptyFolder`,
+`DeleteOpened`, and the source of `ReplaceName` and `MoveName`; a proposed name for `CreateFile`, `CreateFolder`, and
+the destination of `ReplaceName` and `MoveName`; and `OpenPath` validates the full path of `OpenRoot` and `OpenForFacts`
+(`RequireFullPath`). `OpenRelative` validates again for every caller that reaches it, `HoldsFolder` and the
+classification helpers validate on entry, and the one call that sends an empty name is the private `OpenSelf` that
+`ReopenDirectory` uses (it takes no caller-supplied name).
+
+`OpenUnicode` builds the `UNICODE_STRING` with `NativeComponent.ToUnicodeStringBytes`, a checked 16-bit byte length (the
+casts of the length at the former lines 1388 and 1389 are gone, so a name of 32,779 code units can no longer have the
+length 22), over unmanaged memory that holds exactly the code units of the name (never a terminator-dependent copy) and
+is never zero sized. `SetRenameInformation` validates its destination again, takes the byte length from
+`ToUnicodeStringBytes`, and uses checked arithmetic for the buffer size and the length field.
+
+Names and lengths that come back are bounded before they are used: `ParseListing` checks that every record and every
+name lies inside the buffer, that a name length is even and not negative, and that the next-record offset moves forward,
+and `ParseReparseTarget` (the parser of `ReadReparseTarget`, which now takes the number of bytes returned by
+`DeviceIoControl`) checks the offset and length of the substitute name against the bytes returned and the header,
+refuses an odd length, and copies the UTF-16 code units as they are; any violation is an `IOException`, never a read
+beyond the data. `GetRealPath` still calls `GetFinalPathNameByHandleW` with flags zero; it is a locator and its result
+is not changed here.
+
 #### Error Handling
 
 `OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED` to
@@ -206,6 +230,7 @@ the end of the listing.
 
 - FileSystemPrimitives (interface and types)
 - `PathRules.Windows` from the Paths subsystem (see *PathSyntax*) and `LinkMode` from the Policy subsystem
+- *NativeComponent* (the name contract, `Require`, `RequireFullPath`, `ToUnicodeStringBytes`)
 - `ntdll.dll` (`NtCreateFile`, `NtSetInformationFile` for renames and deletions, `NtQueryVolumeInformationFile`,
   `RtlNtStatusToDosError`) and `kernel32.dll`
   (`CreateFileW`, `GetFileInformationByHandle`, `GetFileInformationByHandleEx` with the `FileAttributeTagInfo`,

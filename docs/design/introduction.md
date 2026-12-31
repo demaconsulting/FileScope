@@ -241,7 +241,7 @@ The source folder structure mirrors the software structure; entries marked *(pla
 ```text
 src/DemaConsulting.FileScope/
 ├── Paths/            — PathSyntax.cs, PathNormalizer.cs, PathIdentity.cs, PathErrors.cs, FsPath.cs,
-│                       PortableName.cs; ConfigLocator.cs, VariableExpander.cs (planned)
+│                       PortableName.cs, NativeComponent.cs; ConfigLocator.cs, VariableExpander.cs (planned)
 ├── Policy/           — ScopeOptions.cs and LinkMode.cs, RootSet.cs, AccessEvaluator.cs, PathWalker.cs, Scope.cs
 │                       with ScopedFile.cs and ScopedEntry.cs, DenyRules.cs, FileAccessCommandLine.cs
 ├── Primitives/       — FileSystemPrimitives.cs, PosixPrimitives.cs, WindowsPrimitives.cs, LinuxPrimitives.cs,

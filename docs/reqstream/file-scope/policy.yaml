@@ -819,3 +819,20 @@ sections:
               - FileScope-Policy-FileAccessCommandLine-NoReducedGuarantees
             tests:
               - PolicySubsystem_FileAccessOptions_NetworkAndHardLink_RefusedWithoutOptIn
+
+          - id: FileScope-Policy-NameContract
+            title: >-
+              The Policy subsystem shall check every name component of a written path, of a link target it walks, and of
+              a listed child against the native name contract before the name is looked up, decided on, or acted on, in
+              every link mode, and refuse a violation with the TooLong or InvalidName fault (or the Denied fault for a
+              name with no normalized form where deny patterns are set), so that no decision is made on a name the
+              operating system would not act on as written.
+            justification: |
+              Decomposes FileScope-System-NameIntegrity (decision A1): the policy is the first place a name is used, so
+              the contract is applied here as well as at the primitives, and the fault the caller sees is a decision, not
+              an exception from the operating-system layer.
+            children:
+              - FileScope-Policy-AccessEvaluator-NameContract
+              - FileScope-Policy-PathWalker-NameContract
+            tests:
+              - PolicySubsystem_NameContract_EveryLinkMode_OverlongAndInvalidNamesRefusedBeforeAnyChange

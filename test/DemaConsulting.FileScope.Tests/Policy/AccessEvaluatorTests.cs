@@ -30,6 +30,90 @@ public class AccessEvaluatorTests
     }
 
     /// <summary>
+    ///     Validates that a written path with a component that does not satisfy the native name contract is refused in
+    ///     every mode, before any deny pattern could be matched against it: an over-long name is TooLong (a name that the
+    ///     native call would truncate to a denied prefix must never reach it), and a name with a character that the rules
+    ///     of the platform never allow, or an unpaired surrogate on Linux and macOS, is InvalidName.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckWritten_ComponentContract_RefusedInEveryMode()
+    {
+        // Arrange: Windows rules and POSIX rules, every link mode
+        var overlongWindows = "secrets.txt" + new string('x', 32768);
+        var modes = new[] { LinkMode.Follow, LinkMode.Within, LinkMode.Block };
+        var windows = modes.Select(mode => Open(mode, PathRules.Windows, @"C:\root")).ToList();
+        var posix = modes.Select(mode => Open(mode, PathRules.Posix, "/root")).ToList();
+        try
+        {
+            // Act / Assert
+            Assert.Multiple(windows.SelectMany(scope => new (string Path, PathFault Fault)[]
+            {
+                ("docs\\" + overlongWindows, PathFault.TooLong),
+                ("docs/" + new string('a', 256), PathFault.TooLong),
+                ("docs/a*b", PathFault.InvalidName),
+                ("docs/a?b.txt", PathFault.InvalidName),
+                ("docs/a<b", PathFault.InvalidName),
+            }.Select(c => (Action)(() =>
+                Assert.True(c.Fault == Check(scope, c.Path).Fault, c.Path.Length > 40 ? c.Path[..40] : c.Path))))
+                .Concat(posix.SelectMany(scope => new (string Path, PathFault Fault)[]
+                {
+                    ("docs/" + new string('a', 256), PathFault.TooLong),
+                    ("docs/" + new string('\u00E9', 128), PathFault.TooLong),
+                    ("docs/a\uD800b", PathFault.InvalidName),
+                }.Select(c => (Action)(() => Assert.Equal(c.Fault, Check(scope, c.Path).Fault)))))
+                .ToArray());
+
+            // Assert: a name at the limit, and '.' and '..' components, are not refused by the contract
+            Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/" + new string('a', 255)).IsAllowed));
+            Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/./a/../b").IsAllowed));
+        }
+        finally
+        {
+            foreach (var scope in windows.Concat(posix))
+            {
+                scope.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Validates the one exception of the name contract in the policy: with deny patterns, a name that has no
+    ///     normalized form is refused with Denied and the unnormalizable hint (the decision every deny decision reaches
+    ///     for it, issue 44), where the contract alone would say InvalidName; every other violation keeps the contract's
+    ///     fault, and a name that satisfies the contract is allowed.
+    /// </summary>
+    [Fact]
+    public void AccessEvaluator_CheckName_UnnormalizableNameWithDenyPatterns_DeniedWithHint()
+    {
+        // Arrange: POSIX rules, a scope with deny patterns and one without
+        using var tree = new TestTree();
+        using var denying = OpenDenying(tree, LinkMode.Within, [tree.Root], ["**/.git"]);
+        using var plain = OpenOnTree(tree, LinkMode.Within, [tree.Root]);
+        var posix = new ScriptedPrimitives { Rules = PathRules.Posix };
+        posix.Existing.Add("/root");
+        using var posixRoots = RootSet.Open(posix, "/root", ["/root"], LinkMode.Within, false);
+        var posixDenying = new AccessEvaluator(posixRoots, deny: DenyRules.Create(["**/.git"], posixRoots.Rules));
+        var posixPlain = new AccessEvaluator(posixRoots);
+
+        // Act
+        var unnormalizable = posixDenying.CheckName("a\uD800b", "docs/a?b");
+        var withoutPatterns = posixPlain.CheckName("a\uD800b", "docs/a?b");
+        var overlong = posixDenying.CheckName(new string('a', 256), "docs/long");
+        var invalid = posixDenying.CheckName("a\0b", "docs/nul");
+        var fine = posixDenying.CheckName("a.txt", "docs/a.txt");
+
+        // Assert
+        Assert.Equal(PathFault.Denied, unnormalizable.Fault);
+        Assert.Equal(DenyRules.UnnormalizableHint, unnormalizable.Hint);
+        Assert.Equal(PathFault.InvalidName, withoutPatterns.Fault);
+        Assert.Equal(PathFault.TooLong, overlong.Fault);
+        Assert.Equal(PathFault.InvalidName, invalid.Fault);
+        Assert.True(fine.IsAllowed);
+        Assert.True(denying.Evaluator.CheckName("ordinary", "ordinary").IsAllowed);
+        Assert.True(plain.Evaluator.CheckName("ordinary", "ordinary").IsAllowed);
+    }
+
+    /// <summary>
     ///     Validates that short names and trailing dots or spaces are refused in the contained modes only.
     /// </summary>
     [Fact]

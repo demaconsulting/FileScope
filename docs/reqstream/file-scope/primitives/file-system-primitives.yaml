@@ -154,3 +154,18 @@ sections:
                   implementation through the subsystem.
                 tests:
                   - PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved
+
+              - id: FileScope-Primitives-FileSystemPrimitives-NameContract
+                title: >-
+                  The FileSystemPrimitives unit shall define that every operation that takes a name takes exactly one
+                  validated component (see the NativeComponent unit): an implementation refuses an empty name, '.', '..',
+                  a name with a separator or NUL, an over-long name, and a name that cannot be sent without substitution
+                  before any system call, and sends a validated name as exactly the name that was given, never truncated,
+                  normalized, case-folded, or replaced.
+                justification: |
+                  The name a policy decided on must be the name the operating system acts on (decision A1); stating the
+                  contract on the interface makes it the obligation of every implementation, including the managed
+                  fallback and the test doubles that wrap them. The tests drive every implementation of the platform
+                  through the subsystem.
+                tests:
+                  - PrimitivesSubsystem_NameContract_EveryImplementation_InvalidNamesRefusedValidNamesWork

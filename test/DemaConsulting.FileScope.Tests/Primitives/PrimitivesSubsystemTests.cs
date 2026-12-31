@@ -414,6 +414,54 @@ public class PrimitivesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that every implementation (the platform's and the managed one) refuses a name that is not one
+    ///     component, or that cannot be sent as it is, in every call that takes a name, before any system call, and acts
+    ///     on a valid name exactly as before: an empty name, '.', '..', a separator, an embedded NUL, and a name over
+    ///     the limit never reach the operating system, so the name a policy decided on is the name that is acted on.
+    /// </summary>
+    [Fact]
+    public void PrimitivesSubsystem_NameContract_EveryImplementation_InvalidNamesRefusedValidNamesWork()
+    {
+        foreach (var (label, primitives) in Implementations())
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("keep.txt", "KEEP");
+            using var root = primitives.OpenRoot(tree.Root);
+            var expected = primitives.StatChild(root, "keep.txt")!;
+            var invalid = new[] { string.Empty, ".", "..", "sub/keep.txt", "keep.txt\0x", "keep.txt" + new string('x', 32768) };
+
+            // Act / Assert: every call refuses every invalid name with a PathException
+            foreach (var name in invalid)
+            {
+                var calls = new Action[]
+                {
+                    () => primitives.OpenChild(root, name, OpenIntent.ReadFile),
+                    () => primitives.ReadLink(root, name),
+                    () => primitives.StatChild(root, name),
+                    () => primitives.CreateFile(root, name, CreatePermissions.Default),
+                    () => primitives.CreateFolder(root, name),
+                    () => primitives.DeleteChild(root, name),
+                    () => primitives.DeleteName(root, name, expected),
+                    () => primitives.DeleteTreeEntry(root, name),
+                    () => primitives.DeleteEmptyFolder(root, name),
+                    () => primitives.MoveName(root, "keep.txt", root, name, expected, null),
+                    () => primitives.MoveName(root, name, root, "moved.txt", expected, null),
+                };
+                Assert.All(calls, call => Assert.True(
+                    Assert.Throws<PathException>(call).Fault is PathFault.InvalidName or PathFault.TooLong,
+                    $"{label}: '{name.Replace("\0", "<NUL>", StringComparison.Ordinal)[..Math.Min(20, name.Length)]}'"));
+            }
+
+            // Assert: nothing changed, and a valid name is acted on as it always was
+            Assert.Equal("KEEP", File.ReadAllText(tree.R("keep.txt")));
+            Assert.Equal(["keep.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName));
+            primitives.CreateFile(root, "new.txt", CreatePermissions.Default).Handle!.Dispose();
+            Assert.Equal(ChangeStatus.Done, primitives.DeleteChild(root, "new.txt"));
+        }
+    }
+
+    /// <summary>
     ///     Validates that removing a name relative to an open folder removes a file, removes a link to a folder as the
     ///     link (its target and the target's files are kept), refuses a folder, and reports a missing name.
     /// </summary>

@@ -243,6 +243,18 @@ the operation's own check; one order, rule G7, in effect in this release), and a
 and G6) are in effect in this release: a move never follows a link, a moved link is not checked again, and a hard-linked
 name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
 
+**Name integrity in 0.4.0 (unreleased; decision A1).** No public member changes (`PublicAPI.*.txt` and `PathFault` are
+untouched). Every name component of a path, of a link target, and of a listing is validated before the scope decides on
+it, and again before it is sent to the operating system: a component that is empty, holds NUL or a separator (on Windows
+also `:` or one of `* ? " < > |`), cannot be encoded (an unpaired surrogate on Linux and macOS), or is longer than 255
+UTF-16 code units (Windows) or 255 UTF-8 bytes (Linux and macOS) is refused with `InvalidName` or `TooLong`, at every
+link level including `follow`, by the throwing and the non-throwing forms alike. A tool that passed such a name now gets
+the refusal before any access (before, it got an operating-system error, or on Windows acted on another name: a name of
+32,779 code units wrapped to the file named by its first 11). A proposed Windows name that ends with a dot or space is
+refused at every contained level as before, and no longer reaches a primitive. On Linux and macOS a name of bytes that
+are not valid UTF-8 is listed with unpaired surrogates (not U+FFFD) and is refused when it is sent back to the kernel;
+with deny patterns set it is `Denied`, as before.
+
 **Planned (not in the API, not frozen):** `Scope.ReplaceInPlace`, `ConfigLocator`, `VariableExpander`, and
 `ConfigSearchStop`. (`ScopeOptions.DenyPatterns` was planned and is now an unreleased 0.4.0 addition, see above.) The
 `PathFault` values`UndefinedVariable` and `InvalidOption` already exist (`InvalidOption` is raised by `Scope.Create`);

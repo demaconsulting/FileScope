@@ -45,7 +45,7 @@ internal sealed class ScenarioSpec
     /// <summary>Gets or sets the named fixture that holds the entries (the plain tree when absent).</summary>
     public string? Tree { get; set; }
 
-    /// <summary>Gets or sets the path as written, relative to the root (it may hold the tokens {root}, {outside}, {base}, {other}, {high}, {low}, {fffe}).</summary>
+    /// <summary>Gets or sets the path as written, relative to the root (it may hold the tokens {root}, {outside}, {base}, {other}, {high}, {low}, {fffe}, {overlong}).</summary>
     public string? Path { get; set; }
 
     /// <summary>Gets or sets the destination path of a move as written.</summary>

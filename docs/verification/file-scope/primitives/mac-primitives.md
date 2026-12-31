@@ -97,3 +97,7 @@ real path is reported in its `/private` spelling; hard-link real paths are repor
   - `MacPrimitives_ClassifyFullFsyncFailure_MacErrors_RetryFallBackOrReport` - with the macOS error numbers, an
     interrupted `F_FULLFSYNC` (`EINTR`) is retried, a refusal (`EINVAL`, `ENOTTY`, `ENOTSUP`, `ENOSYS`, and
     `EOPNOTSUPP`) falls back to `fsync`, and a real failure (`EIO`, `ENOSPC`, `EACCES`, and `EBADF`) is reported.
+- `FileScope-Primitives-MacPrimitives-KernelResolveNames`:
+  - `PosixPrimitives_TryKernelResolve_InvalidComponent_Defers` (macOS) - an empty path, a leading separator, an empty,
+    `.`, or `..` component, a NUL, an unpaired surrogate, and an over-long component all defer to the component walk,
+    and a valid path is opened (where `O_NOFOLLOW_ANY` is available). Not run before the first macOS CI run.

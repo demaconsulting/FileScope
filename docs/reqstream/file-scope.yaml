@@ -629,6 +629,31 @@ sections:
           - "macos@FileScope_Contained_DevMountedUnderLocalRoot_ExistsRefused"
           - FileScope_Move_ReducedGuarantees_TryFormMarkedThrowingFormRefusesBeforeAnyChange
 
+      - id: FileScope-System-NameIntegrity
+        title: >-
+          The name that a decision is made on shall be the name the operating system acts on: every name component of a
+          path, of a link target, and of a listing shall be validated before a policy decision uses it, and again where
+          it is sent to the operating system, and a component that is empty, '.', '..', contains NUL or a separator
+          (or on Windows ':' or a wildcard), is not valid text for the platform, or is longer than 255 UTF-16 code units
+          (Windows) or 255 UTF-8 bytes (Linux and macOS) shall be refused with the InvalidName or TooLong fault, in every
+          link mode, never truncated, wrapped, cut at a NUL, or replaced by another name.
+        tags: [system, security]
+        justification: |
+          A native call takes a name as text the marshaller converts: a 16-bit length wrapped, so a name of 32,779
+          UTF-16 code units named the file called by its first 11, and the move, delete, replace, and create all acted on
+          a file a deny pattern protected (finding C1); a NUL ends a string early and an unpaired surrogate becomes
+          another character. A decision on the name as written is then a decision on the wrong entry. One contract
+          (decision A1), enforced in the policy and again at every primitive, makes the name decided the name acted on;
+          a normalized, case-folded, or otherwise derived key is a policy value and never sent to the system.
+        children:
+          - FileScope-Paths-NativeComponent
+          - FileScope-Primitives-NameContract
+          - FileScope-Policy-NameContract
+        tests:
+          - FileScope_DenyPatterns_OverlongNameWithDeniedPrefix_TooLongAndDeniedFileUntouched
+          - "windows@FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision"
+          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
+
       - id: FileScope-System-NameHazards
         title: >-
           In the contained link modes the library shall refuse alternate data stream names, short (8.3) name aliases,
@@ -2133,10 +2158,10 @@ sections:
       - id: FileScope-System-SecurityMatrixSpellings
         title: >-
           Every spelling of an entry that the security matrix lists (case, dot segments, doubled separators, the
-          absolute path, the extended-length prefix, a trailing dot or space, an alternate stream, and a written 8.3
-          alias) shall get the decision of the plain spelling of the same entry, never a looser one, where the platform
-          maps the spelling to the entry, and the refusal of the name rule (InvalidName, AlternateStream, or
-          ShortName) where the form itself is refused first.
+          absolute path, the extended-length prefix, a trailing dot or space, an alternate stream, a written 8.3
+          alias, and a name over the length limit) shall get the decision of the plain spelling of the same entry,
+          never a looser one, where the platform maps the spelling to the entry, and the refusal of the name rule
+          (InvalidName, TooLong, AlternateStream, or ShortName) where the form itself is refused first.
         tags: [system, security]
         justification: |
           A security decision that compares path text can be avoided by another spelling of the same entry (threat

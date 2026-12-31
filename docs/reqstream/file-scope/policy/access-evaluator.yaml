@@ -437,3 +437,19 @@ sections:
                   the move's contents scan so the two agree.
                 tests:
                   - AccessEvaluator_CheckSubtree_HoldsDeniedEntry_RefusedWithKey
+
+              - id: FileScope-Policy-AccessEvaluator-NameContract
+                title: >-
+                  The AccessEvaluator unit shall check every component of a written path against the native name
+                  contract in every link mode, after the form and alternate-stream checks and before any name hazard or
+                  deny decision, refusing a component over the limit with TooLong and any other violation with
+                  InvalidName, skipping '.' and '..', and shall refuse, in a scope with deny patterns, a name that has no
+                  normalized form with the Denied fault and the unnormalizable hint, as every deny decision does.
+                justification: |
+                  A deny decision on a name that the operating system would truncate or read as another name decides on
+                  the wrong entry (decision A1, finding C1), in a follow scope as much as in a contained one. The one
+                  exception keeps the recorded decision for a name with no normalized form (issue 44) unchanged, so no
+                  matrix cell changes.
+                tests:
+                  - AccessEvaluator_CheckWritten_ComponentContract_RefusedInEveryMode
+                  - AccessEvaluator_CheckName_UnnormalizableNameWithDenyPatterns_DeniedWithHint

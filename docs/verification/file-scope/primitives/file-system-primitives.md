@@ -79,3 +79,8 @@ moved, a disposed handle cannot be used, and a step that fails on a newly opened
     implementation and the managed one: an unchanged file or link is removed (the link's target kept), a folder is
     `IsFolder`, a missing name is `NotFound`, and for the native implementations a name swapped for another file or
     given a hard link after the metadata was read is `Changed` and kept.
+- `FileScope-Primitives-FileSystemPrimitives-NameContract` (every implementation of the platform and the managed one):
+  - `PrimitivesSubsystem_NameContract_EveryImplementation_InvalidNamesRefusedValidNamesWork` - the contract of the
+    interface holds for the platform implementation and the managed one: an empty name, `.`, `..`, a separator, a NUL,
+    and a name of 32,779 code units are refused with a `PathException` by every call that takes a name, nothing changes,
+    and a valid name is created and removed as before.

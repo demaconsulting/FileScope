@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -89,6 +90,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>The longest link target read, in bytes.</summary>
     private const int MaxLinkBytes = 4096;
 
+    /// <summary>The longest <c>d_name</c> of a directory entry on Linux or macOS, in bytes (macOS has the larger).</summary>
+    private const int MaxEntryNameBytes = 1024;
+
     /// <summary>The file-type mask of st_mode.</summary>
     private const int TypeMask = 0xF000;
 
@@ -170,6 +174,10 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     {
         ArgumentNullException.ThrowIfNull(fullyQualifiedPath);
 
+        // The path is sent as one NUL-terminated UTF-8 string: a NUL would end it early and an unpaired surrogate would
+        // be replaced, so the call would open another path than the one that was decided on
+        NativeComponent.RequireFullPath(fullyQualifiedPath, PathRules.Posix);
+
         // A trusted root follows links; O_NONBLOCK keeps a pipe from blocking the open
         var fd = Native.Open(fullyQualifiedPath, ORdOnly | OCloExec | ONonBlock);
         if (fd < 0)
@@ -191,6 +199,9 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public FsHandle ReopenDirectory(FsHandle folder)
     {
         ArgumentNullException.ThrowIfNull(folder);
+
+        // The literal "." is the one name this call sends: it takes no caller-supplied name, so it bypasses the name
+        // contract (NativeComponent) by construction
         var fd = folder.Use(dir => Native.OpenAt((int)dir, ".", ORdOnly | ODirectory | OCloExec));
         if (fd < 0)
         {
@@ -211,7 +222,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public ChildResult OpenChild(FsHandle folder, string name, OpenIntent intent)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         // Open the single name without following it; a folder is required only for folder intents
         var wantFolder = intent == OpenIntent.ReadFolder;
@@ -259,6 +270,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// </remarks>
     public ChildResult OpenFolderToSearch(FsHandle folder, string name)
     {
+        RequireName(name);
         var read = OpenChild(folder, name, OpenIntent.ReadFolder);
         if (read.Status != ChildStatus.AccessDenied || SearchOnlyFlags is not { } flags)
         {
@@ -289,9 +301,10 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public string? ReadLink(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
-        var buffer = new byte[MaxLinkBytes];
+        // One byte more than the limit is requested so that a target that fills the buffer is recognized as cut off
+        var buffer = new byte[MaxLinkBytes + 1];
         var length = folder.Use(dir => (long)Native.ReadLinkAt((int)dir, name, buffer, buffer.Length));
         if (length < 0)
         {
@@ -305,7 +318,86 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
             throw Error(errno, "readlinkat", name);
         }
 
-        return Encoding.UTF8.GetString(buffer, 0, (int)length);
+        // readlinkat silently truncates: a target longer than the limit is an error, never a shortened target
+        if (length > MaxLinkBytes)
+        {
+            throw new IOException($"The link target of '{name}' is longer than {MaxLinkBytes} bytes.");
+        }
+
+        return DecodeName(buffer.AsSpan(0, (int)length));
+    }
+
+    /// <summary>
+    ///     Decodes a name or path that the file system returned, without substituting any character.
+    /// </summary>
+    /// <remarks>
+    ///     A Linux or macOS file system stores names as byte strings. Valid UTF-8 is decoded as it is. Each byte of an
+    ///     invalid sequence becomes the unpaired surrogate U+DC00 plus the byte value (the surrogate-escape idea of
+    ///     Python); a real name can never contain an unpaired surrogate, so the reading is unambiguous
+    ///     and the original bytes are recoverable. <see cref="Encoding.UTF8"/> would replace the same bytes with
+    ///     U+FFFD, a different and legitimate-looking name that a deny pattern would be matched against. Every consumer
+    ///     that must match the name already refuses a name with no normalized form (issue 44), and
+    ///     <see cref="NativeComponent"/> refuses to send such a name back to the kernel, so the name fails closed.
+    /// </remarks>
+    /// <param name="bytes">The bytes the file system returned, without a terminator.</param>
+    /// <returns>The text, with each byte of an invalid sequence escaped as an unpaired surrogate.</returns>
+    internal static string DecodeName(ReadOnlySpan<byte> bytes)
+    {
+        if (System.Text.Unicode.Utf8.IsValid(bytes))
+        {
+            return Encoding.UTF8.GetString(bytes);
+        }
+
+        var builder = new StringBuilder(bytes.Length);
+        while (!bytes.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf8(bytes, out var rune, out var consumed) == OperationStatus.Done)
+            {
+                builder.Append(rune.ToString());
+                bytes = bytes[consumed..];
+            }
+            else
+            {
+                builder.Append((char)(0xDC00 + bytes[0]));
+                bytes = bytes[1..];
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    ///     Validates a name against the Linux and macOS rules (<see cref="NativeComponent"/>), the contract at the
+    ///     boundary of every call that sends a name to the kernel.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <param name="use">Whether the name exists (the default) or is proposed.</param>
+    /// <returns>The same name.</returns>
+    /// <exception cref="PathException">Thrown when the name does not satisfy the contract.</exception>
+    protected static string RequireName(string name, NameUse use = NameUse.Existing) =>
+        NativeComponent.Require(name, PathRules.Posix, use);
+
+    /// <summary>
+    ///     Reads a NUL-terminated name from native memory (the <c>d_name</c> of a directory entry) and decodes it with
+    ///     <see cref="DecodeName"/>.
+    /// </summary>
+    /// <param name="pointer">The address of the first byte.</param>
+    /// <returns>The decoded name.</returns>
+    /// <exception cref="IOException">Thrown when no terminator is found within the longest <c>d_name</c>.</exception>
+    private static string ReadNativeName(nint pointer)
+    {
+        var length = 0;
+        while (Marshal.ReadByte(pointer, length) != 0)
+        {
+            if (++length > MaxEntryNameBytes)
+            {
+                throw new IOException("A directory entry name is not terminated.");
+            }
+        }
+
+        var bytes = new byte[length];
+        Marshal.Copy(pointer, bytes, 0, length);
+        return DecodeName(bytes);
     }
 
     /// <inheritdoc/>
@@ -401,7 +493,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                 () => ReadDirectoryEntry(stream),
                 entry =>
                 {
-                    var name = Marshal.PtrToStringUTF8(entry + DirentNameOffset) ?? string.Empty;
+                    var name = ReadNativeName(entry + DirentNameOffset);
                     return name is "." or ".." || name.Length == 0
                         ? null
                         : ClassifyEntry(folder, name, TypeOf(entry), FolderDevice);
@@ -456,7 +548,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public CreateResult CreateFile(FsHandle folder, string name, CreatePermissions permissions)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name, NameUse.New);
 
         var mode = permissions == CreatePermissions.OwnerOnly ? OwnerOnlyFileMode : DefaultFileMode;
         var fd = OpenCreate(folder, name, ORdWr | OCreat | OExcl | ONoFollow | OCloExec, mode);
@@ -489,7 +581,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public ChangeStatus CreateFolder(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name, NameUse.New);
 
         // mkdirat never follows a link in the final name: an existing link is EEXIST
         if (folder.Use(dir => Native.MkDirAt((int)dir, name, DefaultFolderMode)) == 0)
@@ -518,8 +610,8 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(sourceName);
-        ArgumentNullException.ThrowIfNull(destinationName);
+        RequireName(sourceName);
+        RequireName(destinationName, NameUse.New);
 
         if (folder.Use(dir => Native.RenameAt((int)dir, sourceName, (int)dir, destinationName)) == 0)
         {
@@ -587,10 +679,12 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         ChildMetadata? replacing)
     {
         ArgumentNullException.ThrowIfNull(sourceFolder);
-        ArgumentNullException.ThrowIfNull(sourceName);
         ArgumentNullException.ThrowIfNull(destinationFolder);
-        ArgumentNullException.ThrowIfNull(destinationName);
         ArgumentNullException.ThrowIfNull(expectedSource);
+
+        // Both names satisfy the contract before anything is read or renamed
+        RequireName(sourceName);
+        RequireName(destinationName, NameUse.New);
 
         // Both names must still hold the entries that were decided on, immediately before the rename
         var source = RecheckName(sourceFolder, sourceName, expectedSource);
@@ -703,7 +797,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteChild(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         if (folder.Use(dir => Native.UnlinkAt((int)dir, name, 0)) == 0)
         {
@@ -751,7 +845,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteName(FsHandle folder, string name, ChildMetadata expected)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
         ArgumentNullException.ThrowIfNull(expected);
 
         var check = RecheckName(folder, name, expected);
@@ -818,6 +912,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// </remarks>
     public ChangeStatus DeleteTreeEntry(FsHandle folder, string name)
     {
+        RequireName(name);
         var status = DeleteChild(folder, name);
         if (status != ChangeStatus.IsFolder)
         {
@@ -855,7 +950,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteEmptyFolder(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
 
         var errno = RemoveFolder(folder, name);
         if (errno == 0)
@@ -910,7 +1005,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public ChangeStatus DeleteOpened(FsHandle folder, string name, FsHandle entry, EntryFacts expected)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(expected);
 
@@ -997,7 +1092,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <param name="name">A single name without separators.</param>
     /// <returns>Zero when the name was removed; otherwise the error number.</returns>
     protected virtual int UnlinkName(FsHandle folder, string name) =>
-        folder.Use(dir => Native.UnlinkAt((int)dir, name, 0)) == 0 ? 0 : Marshal.GetLastPInvokeError();
+        folder.Use(dir => Native.UnlinkAt((int)dir, RequireName(name), 0)) == 0 ? 0 : Marshal.GetLastPInvokeError();
 
     /// <summary>
     ///     Removes a folder name relative to a folder descriptor with <c>unlinkat</c> and <c>AT_REMOVEDIR</c>, which never
@@ -1007,7 +1102,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <param name="name">A single name without separators.</param>
     /// <returns>Zero when the folder was removed; otherwise the error number.</returns>
     private static int RemoveFolder(FsHandle folder, string name) =>
-        folder.Use(dir => Native.UnlinkAt((int)dir, name, AtRemoveDir)) == 0 ? 0 : Marshal.GetLastPInvokeError();
+        folder.Use(dir => Native.UnlinkAt((int)dir, RequireName(name), AtRemoveDir)) == 0 ? 0 : Marshal.GetLastPInvokeError();
 
     /// <summary>Gets the unlinkat flag that removes a folder (AT_REMOVEDIR: 0x200 on Linux, 0x80 on macOS).</summary>
     private static int AtRemoveDir => OperatingSystem.IsMacOS() ? 0x80 : 0x200;
@@ -1041,7 +1136,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     public ChildMetadata? StatChild(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
         return StatAt(folder, name) is { } stat
             ? new ChildMetadata(KindOf(stat.Mode), new FileIdentity(stat.Device, stat.Inode), (UnixFileMode)(stat.Mode & PermissionMask), stat.Links)
             : null;
@@ -1061,7 +1156,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <param name="mode">The mode of a new file.</param>
     /// <returns>The descriptor, or a negative value with the error number in the last P/Invoke error.</returns>
     protected virtual int OpenCreate(FsHandle folder, string name, int flags, int mode) =>
-        folder.Use(dir => Native.OpenAtMode((int)dir, name, flags, mode));
+        folder.Use(dir => Native.OpenAtMode((int)dir, RequireName(name, NameUse.New), flags, mode));
 
     /// <summary>
     ///     Opens a directory stream on a separate descriptor of an open folder, so the caller's handle is never moved
@@ -1283,7 +1378,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         (BitConverter.ToInt64(buffer, offset) * 1_000_000_000) + BitConverter.ToInt64(buffer, offset + 8);
 
     /// <summary>
-    ///     Reads a NUL-terminated UTF-8 string from a buffer.
+    ///     Reads a NUL-terminated string from a buffer, decoded with <see cref="DecodeName"/> (no substitution).
     /// </summary>
     /// <param name="buffer">The buffer.</param>
     /// <param name="offset">The offset of the string.</param>
@@ -1291,7 +1386,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     protected static string ReadString(byte[] buffer, int offset)
     {
         var end = Array.IndexOf(buffer, (byte)0, offset);
-        return Encoding.UTF8.GetString(buffer, offset, (end < 0 ? buffer.Length : end) - offset);
+        return DecodeName(buffer.AsSpan(offset, (end < 0 ? buffer.Length : end) - offset));
     }
 
     /// <summary>
@@ -1359,7 +1454,14 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         }
 
         // Some file systems do not fill d_type: read the name's metadata without opening or following it, so nothing
-        // mounted there is opened; a folder that denies the lookup leaves the kind unknown, as an entry that vanished
+        // mounted there is opened; a folder that denies the lookup leaves the kind unknown, as an entry that vanished.
+        // A name that cannot be sent as it is (bytes that are not valid UTF-8, listed as an unpaired surrogate) is never
+        // looked up under a substituted spelling: its kind stays unknown and the policy refuses the name itself
+        if (NativeComponent.Check(name, PathRules.Posix, NameUse.Existing) != PathFault.None)
+        {
+            return new DirectoryEntry(name, EntryKind.Other);
+        }
+
         StatResult? child;
         try
         {

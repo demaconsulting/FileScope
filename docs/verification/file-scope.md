@@ -245,6 +245,17 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `FileScope_ContainedRead_ShortName_ThrowsShortName` (Windows; the short-name shape is refused lexically, so the
   scenario does not depend on 8.3 names being enabled), `FileScope_ContainedRead_Folder_ThrowsNotRegularFile`, and
   `FileScope_ContainedRead_NamedPipe_ThrowsNotRegularFile` (Linux and macOS).
+- **NameIntegrity** (decision A1, release gate finding C1):
+  `FileScope_DenyPatterns_OverlongNameWithDeniedPrefix_TooLongAndDeniedFileUntouched` - with `secrets.txt` denied (and,
+  in the scopes without deny patterns, simply existing), a name of 32,779 code units that starts with `secrets.txt` is
+  refused with `TooLong` by every operation (write, create, replace, folder creation, three deletions, three moves,
+  open, read, and existence), in the within and block modes with the pattern and in every mode without it; the predicate
+  of a conditional deletion never runs, the denied file keeps its content, and nothing else is created. On Windows
+  before the fix the write, the replace, and the delete reached the denied file, because the 16-bit native length
+  wrapped the name to `secrets.txt`. The matrix row `spell-deny-write-overlong-name` records the same cell for the
+  write, create, and folder operations (Windows, `FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision`),
+  and the portable matrix cells prove that no recorded decision changed
+  (`FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision`).
 - **FailClosed**: `FileScope_Contained_PrimitivesWithoutRaceSafety_ThrowsUnsupported` (creating a block scope on
   primitives without race-safe operations throws `Unsupported`), and
   `FileScope_Contained_AcceptReducedGuarantees_ReportsNoRaceSafety` (with the opt-in the scope is created, reports no

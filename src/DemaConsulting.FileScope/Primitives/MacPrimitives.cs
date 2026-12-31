@@ -257,6 +257,14 @@ internal sealed partial class MacPrimitives : PosixPrimitives
             return KernelResult.Defer;
         }
 
+        // The kernel resolves the whole string: every component must satisfy the name contract, or the kernel could act
+        // on a path other than the one that was decided on; the component walk, which validates each name and refuses
+        // the invalid one, decides instead
+        if (NativeComponent.CheckRelativePath(relative, PathRules.Posix) != PathFault.None)
+        {
+            return KernelResult.Defer;
+        }
+
         // O_NOFOLLOW_ANY alone: combined with O_NOFOLLOW the call fails on macOS 26
         var flags = ORdOnly | OCloExec | ONonBlock | ONoFollowAny | (intent == OpenIntent.ReadFolder ? ODirectory : 0);
         var fd = OpenBeneath(root, relative, flags);
@@ -319,7 +327,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     protected override StatResult? StatAt(FsHandle folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        ArgumentNullException.ThrowIfNull(name);
+        RequireName(name);
         var buffer = new byte[256];
         var result = folder.Use(dir => _x64
             ? MacNative.FStatAtInode64((int)dir, name, buffer, AtSymlinkNoFollow)
@@ -338,7 +346,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     protected override int OpenCreate(FsHandle folder, string name, int flags, int mode) =>
         _x64
             ? base.OpenCreate(folder, name, flags, mode)
-            : folder.Use(dir => MacNative.OpenAtVariadicArm64((int)dir, name, flags, 0, 0, 0, 0, 0, mode));
+            : folder.Use(dir => MacNative.OpenAtVariadicArm64((int)dir, RequireName(name, NameUse.New), flags, 0, 0, 0, 0, 0, mode));
 
     /// <inheritdoc/>
     /// <remarks>
@@ -425,6 +433,13 @@ internal sealed partial class MacPrimitives : PosixPrimitives
     /// <returns>True when the path names the descriptor's file.</returns>
     internal bool NamesSameFile(string path, int fd)
     {
+        // A reported path that cannot be sent as it is (an unpaired surrogate from a name that is not valid UTF-8, or a
+        // NUL) would be checked as another path: it names no file for this purpose
+        if (NativeComponent.CheckFullPath(path, PathRules.Posix) != PathFault.None)
+        {
+            return false;
+        }
+
         // struct stat (64-bit inode): st_dev i32 @0, st_ino u64 @8, as for fstat
         var buffer = new byte[256];
         var result = _x64

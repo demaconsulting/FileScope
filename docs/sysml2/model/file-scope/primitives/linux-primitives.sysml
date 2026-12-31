@@ -21,4 +21,7 @@ package FileScope_LinuxPrimitives {
     // The interface this implementation provides, and the shared POSIX base it derives from.
     dependency LinuxPrimitives to FileSystemPrimitives;
     dependency LinuxPrimitives to PosixPrimitives;
+
+    // The native name contract it checks a relative path against before the kernel's whole-path resolve.
+    dependency LinuxPrimitives to FileScope_NativeComponent::NativeComponent;
 }

@@ -16,6 +16,7 @@ includes:
   - docs/reqstream/file-scope/paths/path-errors.yaml
   - docs/reqstream/file-scope/paths/fs-path.yaml
   - docs/reqstream/file-scope/paths/portable-name.yaml
+  - docs/reqstream/file-scope/paths/native-component.yaml
   - docs/reqstream/file-scope/primitives.yaml
   - docs/reqstream/file-scope/primitives/file-system-primitives.yaml
   - docs/reqstream/file-scope/primitives/posix-primitives.yaml

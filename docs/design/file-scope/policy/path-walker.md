@@ -224,6 +224,17 @@ literal short-shaped name is the documented residual and is also `ShortName`).
 The subsystem uses it to open each listed name relative to the folder it holds, so a child decision is never
 weaker than a path decision.
 
+#### Name Contract
+
+Before the walk looks up a name, whether the name came from the written path, from a link target, or from a listing, it
+is decided by `AccessEvaluator.CheckName` (see *AccessEvaluator*, decision A1): `Walk` checks each name after the `.`
+and `..` handling and before it opens or looks up the name (so the final name of a walk to the folder of a change is
+checked before it is looked at too), `OpenChild` checks its name once before it opens anything, and the settled-name
+confirmation checks each component of the real path. A refusal of `OpenChild` is returned as a decided result with the
+status `Opened` and no handle, the shape of every other refusal of a decided entry, so a caller never reads it as a name
+that vanished. The kernel fast path is not special-cased: a path with an invalid component is deferred by the primitives
+and the component walk then refuses it.
+
 #### Error Handling
 
 Decisions are returned, not thrown, from `TryOpen`, `Resolve`, and `OpenChild`. Operating-system errors that are not
@@ -235,7 +246,7 @@ handle. Null arguments throw `ArgumentNullException`.
 
 - `RootSet`, `HeldRoot`, and `AccessEvaluator`.
 - **Paths** - `PathSyntax`, `PathNormalizer`, `FsPath`, `ResolvedPath`, `PathDecision`, `PathFault`, and the exception
-  conversion of `PathErrors`.
+  conversion of `PathErrors`; the name contract is applied through `AccessEvaluator.CheckName`.
 - **Primitives** - `OpenRoot`, `ReopenDirectory`, `OpenChild`, `ReadLink`, `StatChild` (the final name of
   `ResolveParent`), `TryKernelResolve`, `GetInfo`, `GetLocality`,
   `GetMountId`, `GetRealPath`, `OpenedNamesPinned`, `PinsOpenedName`, and `SynchronizeFolder`. On Windows held folder

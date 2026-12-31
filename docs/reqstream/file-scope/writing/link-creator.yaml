@@ -61,3 +61,15 @@ sections:
                 tests:
                   - LinkCreator_TryCreate_LinkNameExistsOrParentMissing_FalseWithReasonNothingCreated
                   - LinkCreator_FindLinkAncestor_LinkBetweenRootAndPath_ReturnsLinkNull_WhenNone
+
+              - id: FileScope-Writing-LinkCreator-CheckedWidths
+                title: >-
+                  On Windows the LinkCreator unit shall refuse, as false with a reason, a junction target that does not
+                  fit the 16-bit length fields of a reparse buffer of at most 16 KiB, never converting a length by an
+                  unchecked cast, and leave the folder unchanged.
+                justification: |
+                  An unchecked 16-bit conversion wraps a long target to a short length that describes another target
+                  (decision A1, finding C1). The creator is a test and tool seam, not the scope boundary, but it must not
+                  contain the same arithmetic flaw as the primitives.
+                tests:
+                  - "windows@LinkCreator_TrySetJunction_OversizedTarget_RefusedNoWrap"

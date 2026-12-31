@@ -297,3 +297,36 @@ sections:
                   handle is open, so there is no window on the entry that was decided on.
                 tests:
                   - "windows@WindowsPrimitives_DeleteName_EntryReplacedAfterDecision_ChangedNothingDeleted"
+
+              - id: FileScope-Primitives-WindowsPrimitives-NameContract
+                title: >-
+                  On Windows the WindowsPrimitives unit shall validate every name it is given against the native name
+                  contract before any native call (an existing name for a lookup, an open, a read, a removal, or the source
+                  of a rename; a proposed name for a creation or the destination of a rename), refusing an invalid name
+                  with a PathException (InvalidName, or TooLong for more than 255 code units) and a full path with a NUL, a
+                  present extended prefix, or an excessive length, and shall send a validated name to the system as exactly
+                  its UTF-16 code units with a checked 16-bit byte length.
+                justification: |
+                  The 16-bit length of a UNICODE_STRING wrapped, so a name of 32,779 code units named the first 11 of them
+                  and every operation acted on a denied file the policy never decided on (finding C1). The check is
+                  repeated at every entry point and where the string is built, so no caller can reach the call with a name
+                  that was not decided on.
+                tests:
+                  - "windows@WindowsPrimitives_OverlongName_EveryNameCall_TooLongAndExistingEntryUntouched"
+                  - "windows@WindowsPrimitives_InvalidNames_NameCalls_InvalidNameAndNothingChanged"
+                  - "windows@WindowsPrimitives_NewName_TrailingDotOrSpace_InvalidNameWhileExistingIsLookedUp"
+                  - "windows@WindowsPrimitives_Name255Units_RoundTripsAndReopenDirectoryStillWorks"
+                  - WindowsPrimitives_OpenRoot_NulPrefixedOrOverlongPath_RefusedBeforeAnyCall
+
+              - id: FileScope-Primitives-WindowsPrimitives-BoundedParsing
+                title: >-
+                  On Windows the WindowsPrimitives unit shall bound every length and offset it reads from a system buffer
+                  by the bytes the system returned before it uses them, treating a folder listing record or name, or a link
+                  target, that does not lie inside the buffer, or has an odd length, as an I/O error, and shall copy the
+                  UTF-16 code units of a name or link target as they are.
+                justification: |
+                  A length read from a buffer and trusted could read beyond the data or name another entry; copying the code
+                  units keeps an unpaired surrogate, which a decoder would replace with another character.
+                tests:
+                  - WindowsPrimitives_ParseReparseTarget_BoundsOddLengthAndLossless
+                  - WindowsPrimitives_ParseListing_RecordOrNameOutsideBuffer_ThrowsIOException

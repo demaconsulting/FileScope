@@ -244,4 +244,12 @@ Each requirement is followed by the test that verifies it.
   show that a folder above the held folder, renamed to a denied name after the walk decided it, is caught when the
   real path of the held folder is read again right before the change.
 
+- **FileScope-Policy-NameContract** -
+  `PolicySubsystem_NameContract_EveryLinkMode_OverlongAndInvalidNamesRefusedBeforeAnyChange`: in every link mode a read,
+  a write, a folder creation, and the throwing write of a path with a component of 256 characters are refused with
+  `TooLong` (a `PathException` for the throwing form), nothing is created, and a name of exactly 255 characters is
+  written. The units are verified in *AccessEvaluator* and *PathWalker*, and the matching system test
+  `FileScope_DenyPatterns_OverlongNameWithDeniedPrefix_TooLongAndDeniedFileUntouched` proves that an over-long name that
+  starts with a denied name never reaches the denied file, with and without deny patterns.
+
 Further scenarios arrive with later steps: `ConfigLocator` and `VariableExpander`.

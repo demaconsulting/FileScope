@@ -161,3 +161,16 @@ sections:
                 tests:
                   - PrimitivesSubsystem_DeleteName_StaleAndMatchingExpected_ChangedOrRemoved
                   - ManagedPrimitives_DeleteChild_NameOrFolderRemovedDuringDelete_NotFound
+
+              - id: FileScope-Primitives-ManagedPrimitives-NameContract
+                title: >-
+                  The ManagedPrimitives unit shall validate every name it is given as a proposed name against the native
+                  name contract before it joins the name to a folder path (so a '.', '..', separator, NUL, over-long name,
+                  and on Windows a trailing dot or space, which Win32 path handling removes, is refused with a
+                  PathException), and a full path with a NUL, refusing before any file-system call.
+                justification: |
+                  A joined path is rewritten by the platform's path handling, so a name that is not one component, or that
+                  Win32 would rewrite, acts on another entry than the one decided on (decision A1).
+                tests:
+                  - ManagedPrimitives_NameCalls_InvalidNames_RefusedAndNothingChanged
+                  - ManagedPrimitives_OpenRoot_NulInPath_InvalidName

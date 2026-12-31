@@ -286,6 +286,23 @@ intent, string input, bool requestedFromListing = false)`** - decides on the fac
    literally short-name-shaped and was renamed is still reported as `ShortName` (the documented residual); a genuine
    alias is also refused lexically, before any I/O, by `CheckWritten`.
 
+#### Name Contract
+
+**`CheckName(string name, string input)`** decides on one name component against *NativeComponent* (decision A1): an
+allowed decision when the name satisfies the contract, otherwise the refusal with the contract's fault (`InvalidName`,
+or `TooLong` for more than 255 UTF-16 code units on Windows and 255 UTF-8 bytes on Linux and macOS). In a scope with
+deny patterns, a name that the contract refuses because it has no normalized form (an unpaired surrogate on Linux and
+macOS, which is also how bytes that are not valid UTF-8 are listed) is refused with `Denied` and
+`DenyRules.UnnormalizableHint`, the decision every deny decision already reaches for such a name (issue 44), so no
+recorded decision changes.
+
+`CheckWritten` calls it for every component of the written path in every link mode, after the form and alternate-stream
+checks and before the contained-only name hazards and any deny decision, skipping the `.` and `..` components, which are
+never sent to the operating system. `PathWalker` calls it for every name it looks up, for a name met in a link target
+(which the written path never showed to the policy), and for the components of a real path before it confirms the
+entry's name. The decision is made on the name as written and the primitives enforce the same rule again, so the name
+that was decided is the name that is acted on.
+
 #### Error Handling
 
 Refusals are returned as decisions; the caller (`PathWalker`) closes the handle and converts the decision to an
@@ -299,7 +316,7 @@ read or of the subtree scan are not decisions and propagate as `IOException` (th
 - `RootSet` and `HeldRoot` (roots, mode, rules, primitives' `HardLinkPathsAmbiguous`, `RootForRealPath`).
 - `DenyRules` (the compiled patterns, the prefix rule, the alias shape, and the bounded subtree scan).
 - **Paths** - `PathSyntax`, `PathNormalizer` (`FaultOf`, `CollapseSegments`), `PathIdentity`, `FsPath`, `IdentityRules`,
-  `PathDecision`, `PathFault`, and `PathHazards`.
+  `PathDecision`, `PathFault`, `PathHazards`, and `NativeComponent` (`Check`, `NameUse`).
 - **Primitives** - `EntryFacts` (including `NameRemoved`, `ChangeStamp`, and `Locality`), `ChildMetadata` (its `Kind`
   and `LinkCount`, for `CheckWriteName`), `FileSystemLocality`, `FileIdentity`, `EntryKind`, `OpenIntent`,
   `DirectoryEntry` (for the listing), and `GetRealPath` and `GetLocality` of a held folder (for the final name).

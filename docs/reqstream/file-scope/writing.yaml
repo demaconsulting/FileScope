@@ -362,6 +362,7 @@ sections:
               - FileScope-Writing-LinkCreator-Junction
               - FileScope-Writing-LinkCreator-SymbolicLink
               - FileScope-Writing-LinkCreator-Refusals
+              - FileScope-Writing-LinkCreator-CheckedWidths
             tests:
               - WritingSubsystem_ScratchLinks_HardLinkAndFolderLink_CreatedInsideDisposedTargetKept
 

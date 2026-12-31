@@ -116,6 +116,15 @@ Linux and Windows probes above and in *LinuxPrimitives* and *WindowsPrimitives* 
 (`MacPrimitivesTests`, free names moved and an existing destination refused) first run on the macOS CI runner, and the
 behavior stated here is the documented behavior of `renameatx_np`, not a measurement.
 
+#### Name Contract
+
+`TryKernelResolve` (the block-mode `O_NOFOLLOW_ANY` open of a whole relative path) first calls
+`NativeComponent.CheckRelativePath` and returns `KernelResult.Defer` for a violation, as on Linux. `StatAt` and the
+Arm64 `OpenCreate` validate the name like every other name call of the shared base. The real path of a descriptor is
+decoded with `DecodeName`, and `NamesSameFile` refuses to confirm a path that cannot be sent as it is (an unpaired
+surrogate or a NUL), because the check would be made on a substituted spelling; the policy then treats the real path as
+unknown. None of this could be run on macOS while it was written; the macOS tests run on the CI runner.
+
 #### Error Handling
 
 The probes never throw: an `IOException`, `UnauthorizedAccessException`, or missing entry point removes the capability.
@@ -129,6 +138,7 @@ on a kernel without the flag, `ENOENT`), and a path that names another file all 
 
 - PosixPrimitives (base class) and FileSystemPrimitives (interface and types)
 - `LinkMode` from the Policy subsystem
+- *NativeComponent* (`CheckRelativePath`, `CheckFullPath`) from the Paths subsystem
 - The macOS C library through source-generated `LibraryImport`: `fstat`, `fstatat`, `fstatfs`, their `$INODE64` forms,
   `fdopendir$INODE64`, `readdir$INODE64`, `renameatx_np`, the process identifier call, `proc_pidfdinfo`, and the shared
   POSIX entry points

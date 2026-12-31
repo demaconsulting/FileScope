@@ -351,3 +351,27 @@ sections:
               - FileScope-Primitives-ManagedPrimitives-Flush
             tests:
               - PrimitivesSubsystem_Flush_EveryImplementation_FileAndFolderFlushed
+
+          - id: FileScope-Primitives-NameContract
+            title: >-
+              The Primitives subsystem shall act, in every operation that takes a name, on exactly the validated name
+              component it was given: it shall refuse an empty name, '.', '..', a name with a separator or NUL, an
+              over-long name, and a name that cannot be sent without substitution, before any system call, on every
+              implementation, shall send a Windows name with a checked length and the code units as they are, shall
+              decode the names and paths the file system returns on Linux and macOS without substituting a character, and
+              shall bound every length it reads from a system buffer.
+            justification: |
+              Decomposes FileScope-System-NameIntegrity (decision A1): a policy decision is only meaningful if the
+              operating system acts on the same name. The primitives are the last place a name can be changed, so each
+              implementation enforces the contract again at its own boundary, independently of what the policy checked.
+            children:
+              - FileScope-Primitives-FileSystemPrimitives-NameContract
+              - FileScope-Primitives-WindowsPrimitives-NameContract
+              - FileScope-Primitives-WindowsPrimitives-BoundedParsing
+              - FileScope-Primitives-PosixPrimitives-NameContract
+              - FileScope-Primitives-PosixPrimitives-StrictNames
+              - FileScope-Primitives-LinuxPrimitives-KernelResolveNames
+              - FileScope-Primitives-MacPrimitives-KernelResolveNames
+              - FileScope-Primitives-ManagedPrimitives-NameContract
+            tests:
+              - PrimitivesSubsystem_NameContract_EveryImplementation_InvalidNamesRefusedValidNamesWork

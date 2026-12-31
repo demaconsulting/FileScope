@@ -1688,6 +1688,71 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a name met in a link target, which the written path never showed to the policy, is checked
+    ///     against the native name contract before it is looked up: a target with a component over the limit is refused
+    ///     with TooLong in the within mode (the contained mode that reads links), and nothing is opened.
+    /// </summary>
+    [Fact]
+    public void PathWalker_Resolve_LinkTargetWithOverlongSegment_RefusedTooLong()
+    {
+        // Arrange: root/latest is a plain file that the primitives report as a link to 'sub/<300 x>/t.txt'
+        using var tree = new TestTree();
+        tree.Write("latest");
+        tree.Folder("sub");
+        var overlong = new string('x', 300);
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        {
+            MapOpenChild = (name, result) =>
+            {
+                if (name != "latest")
+                {
+                    return result;
+                }
+
+                result.Handle?.Dispose();
+                return new ChildResult(null, ChildStatus.Link);
+            },
+            MapReadLink = (name, target) => name == "latest" ? "sub/" + overlong + "/t.txt" : target,
+        };
+
+        // Act: in the within mode the walk reads the link and walks its target
+        using var scope = tree.Open(LinkMode.Within, primitives, useKernelFastPath: false);
+        var result = scope.Walker.Resolve(scope.Roots.Roots[0], ["latest"], OpenIntent.ReadFile, "latest");
+        result.Handle?.Dispose();
+
+        // Assert: the target's component is refused and nothing below it is opened
+        Assert.False(result.Decision.IsAllowed);
+        Assert.Equal(PathFault.TooLong, result.Decision.Fault);
+    }
+
+    /// <summary>
+    ///     Validates that opening a listed child by a name that does not satisfy the native name contract is refused
+    ///     with the contract's fault, without opening anything and without a status that a caller would read as a
+    ///     vanished name.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_NameViolatingContract_RefusedWithFaultAndStatusOpened()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("secrets.txt");
+        using var scope = tree.Open(LinkMode.Block, FileSystemPrimitives.ForCurrentPlatform(), useKernelFastPath: false);
+        var root = scope.Roots.Roots[0];
+
+        // Act
+        var overlong = scope.Walker.OpenChild(root.Handle, root, [], "secrets.txt" + new string('x', 32768), OpenIntent.Facts, "x");
+        var slash = scope.Walker.OpenChild(root.Handle, root, [], "a/b", OpenIntent.Facts, "x");
+        var ordinary = scope.Walker.OpenChild(root.Handle, root, ["secrets.txt"], "secrets.txt", OpenIntent.Facts, "secrets.txt");
+        ordinary.Result.Handle?.Dispose();
+
+        // Assert
+        Assert.Equal((ChildStatus.Opened, PathFault.TooLong), (overlong.Status, overlong.Result.Decision.Fault));
+        Assert.Equal((ChildStatus.Opened, PathFault.InvalidName), (slash.Status, slash.Result.Decision.Fault));
+        Assert.Null(overlong.Result.Handle);
+        Assert.True(ordinary.Result.Decision.IsAllowed);
+    }
+
+    /// <summary>
     ///     Returns a locality map that marks everything below a folder (and optionally the folder itself) as unknown.
     /// </summary>
     /// <param name="folder">The folder.</param>

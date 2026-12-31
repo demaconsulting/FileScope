@@ -50,7 +50,7 @@ internal static class Vocabulary
     /// <summary>The faults of a name rule: a spelling refused by its form before anything is looked up.</summary>
     public static readonly IReadOnlySet<string> NameRuleFaults = new HashSet<string>
     {
-        "InvalidName", "AlternateStream", "ShortName", "ReservedName",
+        "InvalidName", "AlternateStream", "ShortName", "ReservedName", "TooLong",
     };
 
     /// <summary>A cell that is no access decision because the call or the scope is a configuration error.</summary>

@@ -117,6 +117,17 @@ entries (issue 33), the file flush shared by every implementation as the static 
 `FsHandle.OpenWriteStream` returns a buffered `FileStream` that owns the handle. The `RaceSafe` composite adds
 `RelativeCreate`, `RelativeReplace`, and `RelativeDelete` to `RaceSafeRead`.
 
+#### Name Contract
+
+Every operation of the interface that takes a name takes exactly one validated component (see *NativeComponent*,
+decision A1): an implementation refuses an empty name, `.`, `..`, a name with a separator or NUL, an over-long name, and
+a name that cannot be sent without substitution before any system call, with a `PathException` (`InvalidName`, or
+`TooLong`), and sends a validated name as exactly the name that was given: never truncated, normalized, case-folded, or
+replaced. A name is *existing* when it is looked up, opened, read, removed, inspected, or renamed from, and *proposed*
+when it is created or the destination of a rename; the Windows rule for a proposed name is stricter. The policy checks
+the same rule before it decides, so the fault a caller sees is a decision; the primitives check it again because they
+are the last place a name can change. The test doubles that wrap an implementation pass names through unchanged.
+
 #### Error Handling
 
 `Use` throws `InvalidOperationException` for a handle without a native handle (a managed folder handle) and

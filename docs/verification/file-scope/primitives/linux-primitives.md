@@ -86,3 +86,7 @@ kernel headers.
 - Supplementary, not linked to a requirement (WSL only):
   - `LinuxPrimitives_GetLocality_WslWindowsDrive_Network` - `/mnt/c`, a Windows drive served over 9P, is `Network`;
     skipped outside WSL.
+- `FileScope-Primitives-LinuxPrimitives-KernelResolveNames`:
+  - `PosixPrimitives_TryKernelResolve_InvalidComponent_Defers` (Ubuntu) - an empty path, a leading separator, an empty,
+    `.`, or `..` component, a NUL, an unpaired surrogate, and an over-long component all defer to the component walk,
+    and a valid path is opened.

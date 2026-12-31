@@ -1253,4 +1253,263 @@ public class WindowsPrimitivesTests
         Assert.Equal(before, after);
         Assert.Equal("NEW", File.ReadAllText(tree.R("tmp")));
     }
+
+    /// <summary>
+    ///     Validates that a name of 32,779 code units that starts with an existing name is refused by every call that
+    ///     takes a name, and that the existing entry is untouched. The 16-bit length of a native string wraps 65,558 bytes
+    ///     to 22, so without the check each call acted on 'secrets.txt' itself (it deleted, replaced, or moved it).
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_OverlongName_EveryNameCall_TooLongAndExistingEntryUntouched()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("secrets.txt", "SECRET");
+        var overlong = "secrets.txt" + new string('x', 32768);
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        var expected = primitives.StatChild(root, "secrets.txt")!;
+        using var source = primitives.CreateFile(root, "source.txt", CreatePermissions.Default).Handle!;
+        using var held = primitives.OpenChild(root, "secrets.txt", OpenIntent.DeleteFile).Handle!;
+        var facts = primitives.GetInfo(held);
+
+        // Act / Assert: every call refuses with TooLong and does not return a result
+        var calls = new Dictionary<string, Action>
+        {
+            ["OpenChild"] = () => primitives.OpenChild(root, overlong, OpenIntent.ReadFile),
+            ["OpenChild facts"] = () => primitives.OpenChild(root, overlong, OpenIntent.Facts),
+            ["OpenChild delete"] = () => primitives.OpenChild(root, overlong, OpenIntent.DeleteFile),
+            ["ReadLink"] = () => primitives.ReadLink(root, overlong),
+            ["StatChild"] = () => primitives.StatChild(root, overlong),
+            ["CreateFile"] = () => primitives.CreateFile(root, overlong, CreatePermissions.Default),
+            ["CreateFolder"] = () => primitives.CreateFolder(root, overlong),
+            ["DeleteChild"] = () => primitives.DeleteChild(root, overlong),
+            ["DeleteName"] = () => primitives.DeleteName(root, overlong, expected),
+            ["DeleteTreeEntry"] = () => primitives.DeleteTreeEntry(root, overlong),
+            ["DeleteEmptyFolder"] = () => primitives.DeleteEmptyFolder(root, overlong),
+            ["DeleteOpened"] = () => primitives.DeleteOpened(root, overlong, held, facts),
+            ["ReplaceName destination"] = () => primitives.ReplaceName(root, source, "source.txt", overlong),
+            ["ReplaceName source"] = () => primitives.ReplaceName(root, source, overlong, "other.txt"),
+            ["MoveName source"] = () => primitives.MoveName(root, overlong, root, "moved.txt", expected, null),
+            ["MoveName destination"] = () => primitives.MoveName(root, "secrets.txt", root, overlong, expected, expected),
+        };
+        Assert.Multiple(calls.Select(call => (Action)(() =>
+            Assert.Equal(PathFault.TooLong, Assert.Throws<PathException>(call.Value).Fault))).ToArray());
+
+        // Assert: the entry whose name the overlong name starts with, and the folder, are as they were (the handles that
+        // pinned the names are closed first, so the content can be read)
+        held.Dispose();
+        source.Dispose();
+        Assert.Equal("SECRET", File.ReadAllText(tree.R("secrets.txt")));
+        Assert.Equal(["secrets.txt", "source.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that a name that is not one component (empty, '.', '..', with a separator, NUL, an alternate-stream
+    ///     colon, or a wildcard) is refused with InvalidName by every call, with nothing created, opened, or removed.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_InvalidNames_NameCalls_InvalidNameAndNothingChanged()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("keep.txt", "KEEP");
+        tree.Write("sub/inner.txt", "INNER");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        var expected = primitives.StatChild(root, "keep.txt")!;
+        var names = new[] { string.Empty, ".", "..", "sub/inner.txt", @"sub\inner.txt", "keep.txt\0.x", "keep.txt:stream", "k*", "k?", "a\"b", "a<b", "a>b", "a|b" };
+
+        // Act / Assert
+        Assert.Multiple(names.Select(name => (Action)(() =>
+        {
+            var label = name.Replace("\0", "<NUL>", StringComparison.Ordinal);
+            Assert.True(Assert.Throws<PathException>(() => primitives.OpenChild(root, name, OpenIntent.ReadFile)).Fault == PathFault.InvalidName, label);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.StatChild(root, name)).Fault);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.ReadLink(root, name)).Fault);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.CreateFile(root, name, CreatePermissions.Default)).Fault);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.CreateFolder(root, name)).Fault);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.DeleteChild(root, name)).Fault);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.DeleteTreeEntry(root, name)).Fault);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.DeleteEmptyFolder(root, name)).Fault);
+            Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.MoveName(root, "keep.txt", root, name, expected, null)).Fault);
+        })).ToArray());
+
+        // Assert: nothing changed
+        Assert.Equal("KEEP", File.ReadAllText(tree.R("keep.txt")));
+        Assert.Equal("INNER", File.ReadAllText(tree.R("sub/inner.txt")));
+        Assert.Equal(["keep.txt", "sub"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that a name to be created or renamed to may not end with a dot or a space, which Win32 path handling
+    ///     removes, while an existing name of that shape is looked up as it is.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_NewName_TrailingDotOrSpace_InvalidNameWhileExistingIsLookedUp()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("a.txt", "A");
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+        using var source = primitives.CreateFile(root, "src.txt", CreatePermissions.Default).Handle!;
+
+        // Act / Assert: a proposed name is refused
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.CreateFile(root, "new.", CreatePermissions.Default)).Fault);
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.CreateFolder(root, "new ")).Fault);
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.ReplaceName(root, source, "src.txt", "dest.")).Fault);
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.MoveName(root, "a.txt", root, "dest ", primitives.StatChild(root, "a.txt")!, null)).Fault);
+
+        // Act / Assert: an existing name is looked up literally (nothing named so exists: not found, not refused)
+        Assert.Null(primitives.StatChild(root, "a.txt."));
+        Assert.Equal(ChildStatus.NotFound, primitives.OpenChild(root, "a.txt ", OpenIntent.Facts).Status);
+        Assert.Equal(["a.txt", "src.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    ///     Validates that a name of exactly 255 code units is created, found, listed, and removed, and that the folder
+    ///     itself is still reopened (the one call that sends an empty name).
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_Name255Units_RoundTripsAndReopenDirectoryStillWorks()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only");
+
+        // Arrange
+        using var tree = new TestTree();
+        var name = new string('n', 255);
+        var primitives = new WindowsPrimitives();
+        using var root = primitives.OpenRoot(tree.Root);
+
+        // Act
+        primitives.CreateFile(root, name, CreatePermissions.Default).Handle!.Dispose();
+        var listed = primitives.ListNames(root).Select(e => e.Name).ToList();
+        var stat = primitives.StatChild(root, name);
+        using var again = primitives.ReopenDirectory(root);
+        var deleted = primitives.DeleteChild(root, name);
+
+        // Assert
+        Assert.Equal([name], listed);
+        Assert.NotNull(stat);
+        Assert.Equal(primitives.GetInfo(root).Identity, primitives.GetInfo(again).Identity);
+        Assert.Equal(ChangeStatus.Done, deleted);
+        Assert.Empty(Directory.GetFileSystemEntries(tree.Root));
+    }
+
+    /// <summary>
+    ///     Validates that a full path with a NUL, an extended prefix already present, or a length beyond the limit of the
+    ///     extended form is refused before any call is made (so this runs on every platform).
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_OpenRoot_NulPrefixedOrOverlongPath_RefusedBeforeAnyCall()
+    {
+        // Arrange
+        var primitives = new WindowsPrimitives();
+
+        // Act / Assert
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.OpenRoot("C:\\work\0\\secret")).Fault);
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.OpenRoot(@"\\?\C:\work")).Fault);
+        Assert.Equal(PathFault.InvalidName, Assert.Throws<PathException>(() => primitives.OpenForFacts("C:\\work\0\\secret")).Fault);
+        Assert.Equal(PathFault.TooLong, Assert.Throws<PathException>(() => primitives.OpenRoot(@"C:\" + new string('a', 32767))).Fault);
+    }
+
+    /// <summary>
+    ///     Validates the reparse data parser: a symbolic link and a junction are read from their path buffers, the code
+    ///     units are copied as they are (an unpaired surrogate is kept), an unrelated tag is null, and an offset or length
+    ///     that does not lie inside the bytes returned, or an odd length, is an error and never a read beyond the data.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_ParseReparseTarget_BoundsOddLengthAndLossless()
+    {
+        // Arrange: a junction (path buffer at 16) and a symbolic link (path buffer at 20) holding the same text
+        var text = @"\??\C:\t" + "\uD800";
+        var junction = ReparseBuffer(0xA0000003, 16, text, declaredOffset: 0, declaredLength: null);
+        var symlink = ReparseBuffer(0xA000000C, 20, text, declaredOffset: 0, declaredLength: null);
+
+        // Act / Assert: lossless, including the unpaired surrogate
+        Assert.Equal(text, WindowsPrimitives.ParseReparseTarget(junction.Buffer, junction.Returned));
+        Assert.Equal(text, WindowsPrimitives.ParseReparseTarget(symlink.Buffer, symlink.Returned));
+
+        // Act / Assert: another tag is not a link target
+        Assert.Null(WindowsPrimitives.ParseReparseTarget(ReparseBuffer(0x9000101A, 16, text, 0, null).Buffer, 40));
+
+        // Act / Assert: the data stops before the name ends, the offset points beyond it, the length is odd, or the
+        // bytes returned are fewer than the header
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseReparseTarget(junction.Buffer, junction.Returned - 2));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseReparseTarget(ReparseBuffer(0xA0000003, 16, text, 60000, null).Buffer, junction.Returned));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseReparseTarget(ReparseBuffer(0xA0000003, 16, text, 0, 3).Buffer, junction.Returned));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseReparseTarget(junction.Buffer, 10));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseReparseTarget(junction.Buffer, 2));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseReparseTarget(junction.Buffer, junction.Buffer.Length + 1));
+    }
+
+    /// <summary>
+    ///     Validates that a folder listing whose name length overruns the buffer, whose length is odd, or whose next
+    ///     record lies outside the buffer is a malformed listing (an error), never a name read beyond the data.
+    /// </summary>
+    [Fact]
+    public void WindowsPrimitives_ParseListing_RecordOrNameOutsideBuffer_ThrowsIOException()
+    {
+        // Arrange: one record with a 3-unit name, then the same record with the damaged field
+        var good = ListingBuffer(nameUnits: "abc", declaredLength: null, next: 0, size: 4096);
+
+        // Act
+        var entries = new List<DirectoryEntry>();
+        WindowsPrimitives.ParseListing(good, entries);
+
+        // Assert
+        Assert.Equal([new DirectoryEntry("abc", EntryKind.File)], entries);
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseListing(ListingBuffer("abc", 200_000, 0, 4096), []));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseListing(ListingBuffer("abc", 4096, 0, 4096), []));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseListing(ListingBuffer("abc", 5, 0, 4096), []));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseListing(ListingBuffer("abc", -2, 0, 4096), []));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseListing(ListingBuffer("abc", null, 100_000, 4096), []));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseListing(ListingBuffer("abc", null, -8, 4096), []));
+        Assert.Throws<IOException>(() => WindowsPrimitives.ParseListing(new byte[40], []));
+    }
+
+    /// <summary>
+    ///     Builds a REPARSE_DATA_BUFFER with a substitute name.
+    /// </summary>
+    /// <param name="tag">The reparse tag.</param>
+    /// <param name="pathStart">The offset of the path buffer (16 for a junction, 20 for a symbolic link).</param>
+    /// <param name="text">The substitute name, written at the start of the path buffer.</param>
+    /// <param name="declaredOffset">The substitute name offset to write into the header.</param>
+    /// <param name="declaredLength">A substitute name length to write instead of the real one, or null.</param>
+    /// <returns>The buffer and the number of bytes that are data.</returns>
+    private static (byte[] Buffer, int Returned) ReparseBuffer(uint tag, int pathStart, string text, int declaredOffset, int? declaredLength)
+    {
+        var chars = text.ToCharArray();
+        var buffer = new byte[16 * 1024];
+        BitConverter.TryWriteBytes(buffer.AsSpan(0, 4), tag);
+        BitConverter.TryWriteBytes(buffer.AsSpan(8, 2), (ushort)declaredOffset);
+        BitConverter.TryWriteBytes(buffer.AsSpan(10, 2), (ushort)(declaredLength ?? chars.Length * 2));
+        Buffer.BlockCopy(chars, 0, buffer, pathStart, chars.Length * 2);
+        return (buffer, pathStart + (chars.Length * 2));
+    }
+
+    /// <summary>
+    ///     Builds a one-record FILE_FULL_DIR_INFO listing buffer.
+    /// </summary>
+    /// <param name="nameUnits">The file name.</param>
+    /// <param name="declaredLength">A FileNameLength to write instead of the real one, or null.</param>
+    /// <param name="next">The NextEntryOffset to write.</param>
+    /// <param name="size">The size of the buffer.</param>
+    /// <returns>The buffer.</returns>
+    private static byte[] ListingBuffer(string nameUnits, int? declaredLength, int next, int size)
+    {
+        var buffer = new byte[size];
+        BitConverter.TryWriteBytes(buffer.AsSpan(0, 4), next);
+        BitConverter.TryWriteBytes(buffer.AsSpan(56, 4), 0x80u);
+        BitConverter.TryWriteBytes(buffer.AsSpan(60, 4), declaredLength ?? nameUnits.Length * 2);
+        Buffer.BlockCopy(nameUnits.ToCharArray(), 0, buffer, 68, nameUnits.Length * 2);
+        return buffer;
+    }
 }

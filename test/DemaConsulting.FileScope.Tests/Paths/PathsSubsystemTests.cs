@@ -7,6 +7,31 @@ namespace DemaConsulting.FileScope.Tests.Paths;
 public class PathsSubsystemTests
 {
     /// <summary>
+    ///     Validates that the native name contract refuses a name through the shared fault vocabulary: a name over the
+    ///     limit is TooLong and any other violation InvalidName, each as a PathException carrying the input, the catalog
+    ///     message of its fault, and a fix, so the policy and the primitives report one refusal for one rule.
+    /// </summary>
+    [Fact]
+    public void PathsSubsystem_NativeComponent_RefusedNames_CarryCatalogFaultMessageAndHint()
+    {
+        // Arrange
+        var overlong = new string('a', 256);
+
+        // Act
+        var tooLong = Assert.Throws<PathException>(() => NativeComponent.Require(overlong, PathRules.Windows, NameUse.Existing));
+        var invalid = Assert.Throws<PathException>(() => NativeComponent.Require("a/b", PathRules.Posix, NameUse.Existing));
+        var decision = PathDecision.Refuse(PathFault.TooLong, overlong);
+
+        // Assert
+        Assert.Equal(PathFault.TooLong, tooLong.Fault);
+        Assert.Equal(overlong, tooLong.Input);
+        Assert.Equal(decision.Message, tooLong.Message);
+        Assert.Equal(PathFault.InvalidName, invalid.Fault);
+        Assert.Contains("invalid name", invalid.Message, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrEmpty(invalid.Hint));
+    }
+
+    /// <summary>
     ///     Validates that relative resolution under native rules follows each platform's naming rules, under both rule
     ///     sets on every operating system: POSIX accepts a colon name that the portable rules refuse, Windows refuses it
     ///     as an alternate stream, and both refuse an escape.

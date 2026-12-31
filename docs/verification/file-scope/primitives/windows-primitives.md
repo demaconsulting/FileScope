@@ -183,3 +183,24 @@ supplementary network test passes or skips.
 - `FileScope-Primitives-WindowsPrimitives-Flush`:
   - `WindowsPrimitives_FlushFileAndFolder_HeldHandles_SucceedFolderUnchanged` (Windows) - a created file is flushed
     through its handle and keeps its content, and the folder flush returns without changing the folder's entries.
+- `FileScope-Primitives-WindowsPrimitives-NameContract`:
+  - `WindowsPrimitives_OverlongName_EveryNameCall_TooLongAndExistingEntryUntouched` (Windows) - a name of 32,779 code
+    units that starts with an existing name is refused with `TooLong` by every call that takes a name, including both
+    names of a replace and a move and the delete through an open handle, and the existing file keeps its content; a
+    16-bit cast of the length would have named that file.
+  - `WindowsPrimitives_InvalidNames_NameCalls_InvalidNameAndNothingChanged` (Windows) - an empty name, `.`, `..`, a
+    separator, a NUL, a colon, and each wildcard character are refused with `InvalidName` by every call, and nothing is
+    created, opened, or removed.
+  - `WindowsPrimitives_NewName_TrailingDotOrSpace_InvalidNameWhileExistingIsLookedUp` (Windows) - a proposed name that
+    ends with a dot or space is refused, and the same text as an existing name is looked up literally (not found).
+  - `WindowsPrimitives_Name255Units_RoundTripsAndReopenDirectoryStillWorks` (Windows) - a name of exactly 255 code units
+    is created, listed, found, and removed, and the folder is still reopened by the one call that sends an empty name.
+  - `WindowsPrimitives_OpenRoot_NulPrefixedOrOverlongPath_RefusedBeforeAnyCall` - a full path with a NUL, a present
+    extended prefix, or an excessive length is refused before any call (every platform).
+- `FileScope-Primitives-WindowsPrimitives-BoundedParsing`:
+  - `WindowsPrimitives_ParseReparseTarget_BoundsOddLengthAndLossless` - a symbolic link and a junction are read from
+    their buffers with an unpaired surrogate kept, another tag gives null, and an offset or length that leaves the bytes
+    returned, an odd length, and too few bytes are an `IOException` (every platform).
+  - `WindowsPrimitives_ParseListing_RecordOrNameOutsideBuffer_ThrowsIOException` - a listing record or name outside the
+    buffer, an odd or negative length, and a bad next-record offset are an `IOException`, and a good record is parsed
+    (every platform).

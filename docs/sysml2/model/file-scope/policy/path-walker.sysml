@@ -32,4 +32,7 @@ package FileScope_PathWalker {
     dependency PathWalker to FsPath;
     dependency PathWalker to PathErrors;
     dependency PathWalker to FileSystemPrimitives;
+
+    // Checks every name it looks up against the native name contract.
+    dependency PathWalker to FileScope_NativeComponent::NativeComponent;
 }

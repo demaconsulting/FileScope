@@ -102,6 +102,14 @@ These limits are part of the reduced guarantees (threat model residual risk R11)
 `FileScope-Primitives-ManagedPrimitives-Facts` pins them, so a change is deliberate. A `statx`-based link count and
 type for Linux on other architectures could lift part of them in the future.
 
+#### Name Contract
+
+Every name is validated with *NativeComponent* as a proposed name (`RequireName`, decision A1) before the name is joined
+to the folder path, and `OpenRoot` validates the full path. This backend builds Win32 paths on Windows, which remove a
+trailing dot or space silently and read a separator or a `.` or `..` as path structure, so a name that is not one stable
+component would act on another entry than the one decided on; on Linux and macOS the proposed-name rule is the same as
+for an existing name.
+
 #### Error Handling
 
 `OpenRoot` throws `FileNotFoundException` when the resolved path is neither a folder nor a file. `OpenChild` maps
@@ -118,6 +126,7 @@ this unit: they are reported through `Capabilities` and enforced by *RootSet*.
 - FileSystemPrimitives (interface and types)
 - `PathRules` from the Paths subsystem (see *PathSyntax*), `PathIdentity.Prepare` and the identity rule (see
   *PathIdentity*), and `LinkMode` from the Policy subsystem
+- *NativeComponent* (the name contract, `Require`, `RequireFullPath`)
 - The .NET base class library: `File`, `Directory`, `FileSystemInfo`, `Path`, and `SHA256`
 
 #### Callers

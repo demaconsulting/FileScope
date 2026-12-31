@@ -537,3 +537,10 @@ link, hard-link, and reduced-guarantee rules:
   forms, and absolute and relative prefixes, run in both modes on the native rows: content is read only when the path
   resolves lexically to the file itself, a refusal is the only other outcome, and a canary file in the folder is never
   read.
+- `FileScope-Policy-PathWalker-NameContract`:
+  - `PathWalker_Resolve_LinkTargetWithOverlongSegment_RefusedTooLong` - a link target with a component of 300
+    characters, which the written path never showed to the policy, is refused with `TooLong` in the within mode before
+    it is looked up.
+  - `PathWalker_OpenChild_NameViolatingContract_RefusedWithFaultAndStatusOpened` - a listed child with an over-long name
+    or a separator is refused with `TooLong` or `InvalidName`, with the status `Opened` (a decided entry, not a vanished
+    name) and no handle, and an ordinary child is decided as before.

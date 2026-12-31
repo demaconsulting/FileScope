@@ -70,6 +70,34 @@ rules are in this release: **no operation of a scope deletes, replaces, or moves
 
 ### Behavior Changes in 0.4.0
 
+- **Fixed (security): the name that a decision is made on is now the name that is acted on (decision A1; release gate
+  finding C1; threat model R21).** On Windows a name component was sent to the operating system with a 16-bit length
+  that an unchecked cast wrapped, so a name of 32,779 UTF-16 code units that started with the name of an existing file
+  named that file itself: a write, a replacement, a deletion, and a move acted on a file that a deny pattern protected,
+  and the policy had decided on the long spelling. **Every name component is now validated before a policy decision uses
+  it, and again at every primitive before a native call**, by one internal contract (`NativeComponent`): a component
+  that is empty, `.`, `..`, holds NUL or a separator (on Windows also `:` or one of `* ? " < > |`), is not valid text
+  for the platform (an unpaired surrogate on Linux and macOS, which the marshaller would have replaced with U+FFFD,
+  another name), or is longer than 255 UTF-16 code units (Windows) or 255 UTF-8 bytes (Linux and macOS) is refused with
+  `InvalidName` or `TooLong`, in every link mode, with or without deny patterns, by the non-throwing and the throwing
+  forms alike. A proposed Windows name (to be created, or the destination of a rename) may not end with a dot or space
+  or hold a control character, which Win32 path handling would have rewritten. A name that no deny decision could match
+  (no normalization form, issue 44) keeps its recorded decision, `Denied` with the unnormalizable hint, in a scope with
+  deny patterns; without patterns it is now `InvalidName` on Linux and macOS. **No `PathFault`, flag, or public member
+  is new.** Related fixes in the same pass: the length and offset fields of a Windows listing record and reparse buffer
+  are bounded by the bytes the system returned, and the code units of a name or link target are copied as they are; on
+  Linux and macOS a name or path that the file system returns is decoded without substitution (each byte of an invalid
+  sequence becomes the unpaired surrogate U+DC00 plus the byte, so such a name is listed as it is, fails closed where it
+  is matched, and is refused when sent back, instead of being looked up as another name), and a link target longer than
+  4,096 bytes is an error rather than a truncated target; the kernel's whole-path resolve is never given a path with an
+  invalid component; `LinkCreator.TrySetJunction` refuses a target that does not fit the 16 KiB reparse buffer instead
+  of wrapping 16-bit lengths. The security matrix has one new row, `spell-deny-write-overlong-name` (Windows), and no
+  other cell changes. **Visible differences:** a path with a component of more than 255 UTF-16 code units (Windows) or
+  255 UTF-8 bytes (Linux and macOS) is now refused with `TooLong` before any access (it failed with an operating-system
+  error or acted on another name before); a `DeleteTree` that meets a name of bytes that are not valid UTF-8 on Linux or
+  macOS now stops with a `PathException` (`InvalidName`) at that entry, because the name cannot be sent to the kernel
+  unchanged, where it reported the folder as not empty.
+
 - **New: deny patterns, `ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics` (issue 58, decision C17; threat
   model R21 and R34).** A scope in a contained mode can withhold parts of a root. `DenyPatterns` is an
   `IReadOnlyList<string>` of FileScope globs (case ignored on every platform, braces on, `!` not offered), empty by

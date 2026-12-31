@@ -603,10 +603,74 @@ internal sealed class AccessEvaluator
     }
 
     /// <summary>
+    ///     Checks one name component against the native name contract, as the policy decides on it.
+    /// </summary>
+    /// <remarks>
+    ///     The refusal is the contract's fault (<see cref="PathFault.InvalidName"/>, or <see cref="PathFault.TooLong"/>
+    ///     for the length rule), with one exception that keeps a documented decision unchanged: in a scope with deny
+    ///     patterns, a name that the contract refuses because it has no normalized form (on Linux and macOS an unpaired
+    ///     surrogate, which is also how bytes that are not valid UTF-8 are listed) is refused with
+    ///     <see cref="PathFault.Denied"/> and <see cref="DenyRules.UnnormalizableHint"/>, the decision every deny
+    ///     decision already reaches for such a name (issue 44), so no cell of the security matrix changes. Either way
+    ///     the name is refused before it is matched against a pattern or sent to the operating system.
+    /// </remarks>
+    /// <param name="name">The component. Must not be null.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>An allowed decision when the name satisfies the contract; otherwise the refusal.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> or <paramref name="input"/> is null.</exception>
+    public PathDecision CheckName(string name, string input)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(input);
+
+        var fault = NativeComponent.Check(name, Roots.Rules, NameUse.Existing);
+        if (fault == PathFault.None)
+        {
+            return PathDecision.Allow(input);
+        }
+
+        return fault == PathFault.InvalidName && HasDenyRules && Roots.IsContained && !PathKey.TryPrepare(name, out _)
+            ? PathDecision.Refuse(PathFault.Denied, input, DenyRules.UnnormalizableHint)
+            : PathDecision.Refuse(fault, input);
+    }
+
+    /// <summary>
+    ///     Checks the name components of a written path against the native name contract.
+    /// </summary>
+    /// <remarks>
+    ///     '.' and '..' components are not names (the walk resolves them lexically or by identity and never sends them
+    ///     to the operating system), so they are skipped; every other component is an existing-name candidate of the
+    ///     root rules (see <see cref="CheckName"/>).
+    /// </remarks>
+    /// <param name="segments">The segments of the parsed path.</param>
+    /// <param name="input">The path as the caller wrote it.</param>
+    /// <returns>An allowed decision, or the refusal of the first component that violates the contract.</returns>
+    private PathDecision CheckComponents(IReadOnlyList<string> segments, string input)
+    {
+        foreach (var segment in segments)
+        {
+            if (segment.Length == 0 || segment is "." or "..")
+            {
+                continue;
+            }
+
+            var decision = CheckName(segment, input);
+            if (!decision.IsAllowed)
+            {
+                return decision;
+            }
+        }
+
+        return PathDecision.Allow(input);
+    }
+
+    /// <summary>
     ///     Decides on a written path before any I/O.
     /// </summary>
     /// <remarks>
     ///     In order: forms refused in every mode (device namespace, drive-relative, root-relative, alternate streams);
+    ///     in every mode, a component that does not satisfy the native name contract (<see cref="NativeComponent"/>:
+    ///     <see cref="PathFault.InvalidName"/>, or <see cref="PathFault.TooLong"/> for the length rule);
     ///     in the contained modes, short names, trailing dots or spaces, and network paths not under a root that was
     ///     accepted with reduced guarantees (a root that is not local); and in the contained modes, a resolved path that
     ///     is not under any root.
@@ -631,6 +695,15 @@ internal sealed class AccessEvaluator
         if ((path.Hazards & PathHazards.AlternateStream) != 0)
         {
             return PathDecision.Refuse(PathFault.AlternateStream, input);
+        }
+
+        // Every component satisfies the native name contract before any policy decision uses it, in every link mode: a
+        // name that the operating system would truncate, cut at a NUL, or read as another name (the name decided is not
+        // the name acted on) is refused here, never matched against a deny pattern as written
+        var nameDecision = CheckComponents(path.Segments, input);
+        if (!nameDecision.IsAllowed)
+        {
+            return nameDecision;
         }
 
         if (!Roots.IsContained)

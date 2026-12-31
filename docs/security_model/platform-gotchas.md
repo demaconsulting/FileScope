@@ -39,6 +39,13 @@ this section says so and claims nothing more.
   created. Where no deny pattern is set, the name matches no pattern, a glob walk passes it over without a diagnostic,
   and nothing throws. The Windows primitives list and rename the name as its UTF-16 code units, so the name that is
   refused is the name on the disk.
+- **Over-long names and the 16-bit native length.** *General fact:* a Windows native string (`UNICODE_STRING`) holds its
+  byte length in 16 bits, and a name component is at most 255 UTF-16 code units on NTFS. *FileScope:* a name longer than
+  255 code units is refused with `TooLong` before a decision uses it and again before any native call, in every mode and
+  with or without deny patterns; a name whose length would wrap in 16 bits is never sent. Before this rule a name of
+  32,779 code units that started with the name of a denied file had its length wrapped to 22 bytes by an unchecked cast,
+  so the write, the replace, the delete, and the move acted on the denied file itself. The length of a reparse buffer, a
+  folder listing record, and the target of a link read back from the system is bounded the same way.
 - **Case.** *General fact:* names are compared ignoring case, although a folder can be made case-sensitive. *FileScope:*
   paths are compared ignoring case on Windows. What a file root grants is decided by file identity, so a different file
   whose name differs only by case is `OutsideRoots` in a folder that tells them apart.
@@ -69,12 +76,16 @@ this section says so and claims nothing more.
 - **The real path of a handle.** *FileScope:* it is read from `/proc/self/fd`. A Linux without `/proc` mounted cannot
   offer a contained scope unless reduced guarantees are accepted, and a path that ends with ` (deleted)` is refused as
   `Changed`.
-- **Names that are not valid UTF-8.** *General fact:* a POSIX file name is a string of bytes, and only a convention
-  makes it UTF-8; .NET decodes it as UTF-8 and cannot round-trip an invalid sequence, and it cannot spell an unpaired
-  surrogate in the first place. *FileScope:* a name whose bytes are not valid UTF-8 is still shown with U+FFFD
-  by .NET and cannot be opened by that name; this is a residual of the runtime that the design does not decide, so no
-  claim is made about it here. The rule for names with no normalization form (see Windows) is tested on these platforms
-  with names injected into a listing, and the cells about real entries are skipped.
+- **Names that are not valid UTF-8.** *General fact:* Linux and macOS encode names as UTF-8, which cannot spell an
+  unpaired surrogate, but a file system stores a name as bytes and can hold bytes that are not valid UTF-8. *FileScope:*
+  it never substitutes a character for them. A name or path that the file system returns is decoded strictly: each byte
+  of an invalid sequence becomes the unpaired surrogate U+DC00 plus the byte, so the name is listed as it is, has no
+  normalization form (a deny pattern cannot be matched against it, so a scope with deny patterns refuses it), and is
+  refused with `InvalidName` when it is sent back to the kernel, instead of being silently replaced with U+FFFD and
+  looked up as another name. A name that cannot be encoded (an unpaired surrogate in a written name) and a name longer
+  than 255 bytes are refused before any system call. The rule for names with no normalization form (see Windows) is
+  tested on these platforms with names injected into a listing and, on Linux, with a real entry whose name holds an
+  invalid byte.
 
 ## macOS
 

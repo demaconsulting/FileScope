@@ -28,7 +28,9 @@
 # Scenario words are a closed vocabulary (tools/.../Vocabulary.cs); the test executor maps each to a fixture and a call.
 # Paths are relative to the root; {root}, {outside}, {base} and {other} stand for the absolute folders. {high}, {low} and
 # {fffe} stand for a lone high surrogate (U+D800), a lone low surrogate (U+DC00) and U+FFFE, the code points that no
-# Unicode normalization form can hold (a YAML file cannot spell a lone surrogate).
+# Unicode normalization form can hold (a YAML file cannot spell a lone surrogate). {overlong} stands for 32,768 'x'
+# characters: appended to a name, it makes a name whose 16-bit native length wraps (the name decided must be the name
+# acted on).
 schema: 1
 levels: [follow, within, block]
 
@@ -1541,6 +1543,16 @@ spellings:
     cells:
       within: {refuse: ShortName}
       block: {refuse: ShortName}
+
+  - id: spell-deny-write-overlong-name
+    base: deny-write-denied
+    spelling: overlong name
+    path: 'docs/secrets/key.txt{overlong}'
+    requires: [windows]
+    markers: [name-rule]
+    cells:
+      within: {refuse: TooLong}
+      block: {refuse: TooLong}
 
   - id: spell-file-root-case
     base: delete-file-root-leaf

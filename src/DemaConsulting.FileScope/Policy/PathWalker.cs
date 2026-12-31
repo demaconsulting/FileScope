@@ -437,6 +437,15 @@ internal sealed class PathWalker
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(input);
 
+        // The name decided is the name acted on: a name that does not satisfy the native name contract (a listed name
+        // of bytes that are not valid UTF-8, for one) is refused before anything is opened; the status is Opened with a
+        // refused decision, as for any other refusal of a decided entry, so no caller reads it as a vanished name
+        var nameDecision = Evaluator.CheckName(name, input);
+        if (!nameDecision.IsAllowed)
+        {
+            return (ChildStatus.Opened, WalkResult.Refused(nameDecision));
+        }
+
         var child = Primitives.OpenChild(folder, name, intent);
         if (child.Status == ChildStatus.Opened)
         {
@@ -716,6 +725,17 @@ internal sealed class PathWalker
         }
 
         var between = segments.Skip(root.RealSegments.Count).Take(segments.Count - root.RealSegments.Count - 1).ToList();
+
+        // A component of the real path that cannot be sent as it is (bytes that are not valid UTF-8 are reported as an
+        // unpaired surrogate) is never looked up under another spelling: the entry's name is refused
+        foreach (var component in segments.Skip(root.RealSegments.Count))
+        {
+            var componentDecision = Evaluator.CheckName(component, input);
+            if (!componentDecision.IsAllowed)
+            {
+                return componentDecision;
+            }
+        }
         var held = new List<FsHandle>();
         var reduced = false;
         try
@@ -869,6 +889,14 @@ internal sealed class PathWalker
                     stack[^1].Dispose();
                     stack.RemoveAt(stack.Count - 1);
                     continue;
+                }
+
+                // The name decided is the name acted on: a name that does not satisfy the native name contract (it comes
+                // from a link target, which the written path never showed to the policy) is refused before it is looked up
+                var nameDecision = Evaluator.CheckName(name, input);
+                if (!nameDecision.IsAllowed)
+                {
+                    return (null, null, nameDecision, false);
                 }
 
                 // A file root's folder holds one name that can be looked at: a relative link target at that name must not

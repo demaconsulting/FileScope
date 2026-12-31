@@ -836,6 +836,66 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates the name-integrity contract at the system level (the name decided is the name acted on): a name of
+    ///     32,779 code units that starts with the name of an existing, denied file is refused with TooLong by every
+    ///     operation, never decided on as written and never acted on as the 22-unit name a 16-bit native length would
+    ///     wrap it to (which on Windows is the denied file itself: the move, delete, replace, and create all reached it).
+    ///     The denied file keeps its content and nothing else is created. The same names are refused by a scope without
+    ///     deny patterns, in every link mode, because the truncation does not depend on a deny pattern.
+    /// </summary>
+    [Fact]
+    public void FileScope_DenyPatterns_OverlongNameWithDeniedPrefix_TooLongAndDeniedFileUntouched()
+    {
+        // Arrange: root/secrets.txt is denied (and, in the scopes without patterns, simply existing)
+        var overlong = "secrets.txt" + new string('x', 32768);
+        var scopes = new (LinkMode Mode, string[]? Deny)[]
+        {
+            (LinkMode.Within, ["secrets.txt"]),
+            (LinkMode.Block, ["secrets.txt"]),
+            (LinkMode.Follow, null),
+            (LinkMode.Within, null),
+            (LinkMode.Block, null),
+        };
+        foreach (var (mode, deny) in scopes)
+        {
+            using var tree = new TestTree();
+            tree.Write("secrets.txt", "SECRET");
+            tree.Write("public.md", "PUBLIC");
+            using var scope = tree.OpenScope(mode, denyPatterns: deny);
+            var label = $"{mode} deny={deny is not null}";
+            var ran = false;
+
+            // Act
+            var decisions = new List<(string Operation, bool Succeeded, PathDecision Decision)>();
+            decisions.Add(("write", scope.TryWriteAllText(overlong, "X", out var write), write));
+            decisions.Add(("create new", scope.TryCreateNew(overlong, out var created, out var createNew), createNew));
+            created?.Dispose();
+            decisions.Add(("create or replace", scope.TryCreateOrReplace(overlong, out var replaced, out var replace), replace));
+            replaced?.Dispose();
+            decisions.Add(("create folder", scope.TryCreateFolder(overlong, out _, out var folder), folder));
+            decisions.Add(("delete", scope.TryDelete(overlong, out var delete), delete));
+            decisions.Add(("delete if", scope.TryDeleteIf(overlong, _ => ran = true, out _, out var deleteIf), deleteIf));
+            decisions.Add(("delete empty folder", scope.TryDeleteEmptyFolder(overlong, out var deleteEmpty), deleteEmpty));
+            decisions.Add(("delete tree", scope.TryDeleteTree(overlong, out var deleteTree), deleteTree));
+            decisions.Add(("move source", scope.TryMove(overlong, "moved.txt", false, out var moveSource), moveSource));
+            decisions.Add(("move destination", scope.TryMove("public.md", overlong, true, out var moveDestination), moveDestination));
+            decisions.Add(("move destination replacing the denied name", scope.TryMove("public.md", overlong, false, out var moveNew), moveNew));
+            decisions.Add(("open read", scope.TryOpenRead(overlong, out var opened, out var openRead), openRead));
+            opened?.Dispose();
+            decisions.Add(("read", scope.TryReadAllText(overlong, out _, out var read), read));
+            decisions.Add(("exists", scope.TryExists(overlong, out _, out var exists), exists));
+
+            // Assert: each is refused as TooLong, the predicate never ran, and the files are as they were
+            Assert.All(decisions, d => Assert.False(d.Succeeded, $"{label} {d.Operation}"));
+            Assert.All(decisions, d => Assert.True(d.Decision.Fault == PathFault.TooLong, $"{label} {d.Operation}: {d.Decision.Fault}"));
+            Assert.False(ran, label);
+            Assert.Equal("SECRET", File.ReadAllText(tree.R("secrets.txt")));
+            Assert.Equal("PUBLIC", File.ReadAllText(tree.R("public.md")));
+            Assert.Equal(["public.md", "secrets.txt"], Directory.GetFileSystemEntries(tree.Root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        }
+    }
+
+    /// <summary>
     ///     Validates the documented residual of hard links: they are refused by default (so a hard link into a denied file
     ///     cannot be read under another name), and with AllowHardLinks the caller accepts that another name of a denied
     ///     file is read by that name, because deny decides by name; the denied name itself stays denied. Where the real

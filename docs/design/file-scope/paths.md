@@ -18,7 +18,7 @@ It contains these implemented units:
 - **PathErrors** - `PathFault`, `PathException`, `PathAccessException`, `PathDecision`, and the message catalog
 - **FsPath** - the public static path operations
 - **PortableName** - portable name validation and mapping
-
+- **NativeComponent** - the contract of a single native name component (the name decided is the name acted on)
 and these planned units, which arrive in a later step:
 
 - **ConfigLocator** - configuration discovery with an explicit stop rule
@@ -34,7 +34,9 @@ and these planned units, which arrive in a later step:
   `PathNormalizer` operations, the `IdentityRule` selection, `FsPath.Resolve` with explicit rules and
   `FsPath.IsUnderNormalized`, `PathSyntax.PrefixThroughSegment` (the written text through a refused link, 0.2.0), and
   `PathDecision.Allow`, `Refuse`, `RefuseLink`, and `ToException`, used by the Policy and Writing subsystems;
-  `PathRules` is also used by the Primitives subsystem.
+  `PathRules` is also used by the Primitives subsystem; `NativeComponent` (`Check`, `Require`, `CheckRelativePath`,
+  `CheckFullPath`, `RequireFullPath`, `ToUnicodeStringBytes`) with `NameUse`, used by the Policy and Primitives
+  subsystems.
 - **Consumes** `IFileSystemPrimitives` (`OpenRoot` and `ListNames`) for on-disk case and, when implemented,
   configuration search.
 
@@ -65,6 +67,11 @@ catalog shared by every subsystem. See *PathErrors* below.
 
 **PortableName** provides one portable naming rule on every operating system, deterministic mapping of text to portable
 names, collision reporting, and NuGet package segment checks. See *PortableName* below.
+
+**NativeComponent** is the one contract of a single native name component (decision A1): every component is validated
+for structure, length, and encoding before a policy decision uses it, and again before the Primitives subsystem sends it
+to the operating system, so the name a decision is made on is the name that is acted on. It is internal; the Policy and
+Primitives subsystems use it. See *NativeComponent* below.
 
 #### ConfigLocator
 

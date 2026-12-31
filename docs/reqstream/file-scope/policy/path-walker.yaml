@@ -420,3 +420,18 @@ sections:
                   - PathWalker_TryOpen_WithinLinkIntoDenied_Refused
                   - PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst
                   - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation
+
+              - id: FileScope-Policy-PathWalker-NameContract
+                title: >-
+                  The PathWalker unit shall check every name it looks up, opens, or reads a link of against the native name
+                  contract before it does, including a name met in a link target and a name of a real path, refusing a
+                  violation with the contract's fault (or the Denied fault with the unnormalizable hint in a scope with
+                  deny patterns for a name with no normalized form), and shall report the refusal of a listed child by a
+                  decided result with the opened status, never as a missing name.
+                justification: |
+                  A name met in a link target was never shown to the policy as written, so it is checked where it is used
+                  (decision A1). A listed name is refused without a lookup, and a caller reads the status as an entry that
+                  was decided on, not as one that vanished.
+                tests:
+                  - PathWalker_Resolve_LinkTargetWithOverlongSegment_RefusedTooLong
+                  - PathWalker_OpenChild_NameViolatingContract_RefusedWithFaultAndStatusOpened

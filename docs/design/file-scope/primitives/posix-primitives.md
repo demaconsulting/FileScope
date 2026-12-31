@@ -172,6 +172,27 @@ it: the kind from the `st_mode` type bits, the identity `(st_dev, st_ino)` as `G
 `GetPermissions` reads `st_mode & 07777`; `SetPermissions` calls `fchmod`. `GetInfo` also reports `st_size` and
 `st_mtime` through the `StatResult` of the derived class.
 
+#### Name Contract
+
+Every call that takes a name validates it first with *NativeComponent* through `RequireName` (decision A1): `OpenChild`,
+`OpenFolderToSearch`, `ReadLink`, `StatChild`, `DeleteChild`, `DeleteName`, `DeleteTreeEntry`, `DeleteEmptyFolder`,
+`DeleteOpened`, and the source of `ReplaceName` and `MoveName` as existing names; `CreateFile`, `CreateFolder`, and the
+destination of `ReplaceName` and `MoveName` as proposed names (the same rule on Linux and macOS); `MoveName` validates
+both names before it reads either; `OpenRoot` validates the full path (`RequireFullPath`). `UnlinkName`, `RemoveFolder`,
+and `OpenCreate` validate again, so a derived class that overrides a step cannot reach the system call with an unchecked
+name. The derived classes validate `StatAt` and the macOS `OpenCreate`. The two documented exceptions send a literal,
+not a caller-supplied name: the `"."` of `ReopenDirectory` and `OpenFolderStream`.
+
+A name or path that comes back is decoded by `DecodeName` and never by a decoder that substitutes a character: valid
+UTF-8 is decoded as it is, and each byte of an invalid sequence becomes the unpaired surrogate U+DC00 plus the byte (the
+idea of Python's surrogate escape; unambiguous, because a real Linux or macOS name never contains an unpaired
+surrogate). `ListNames` (through `ReadNativeName`, which reads the `d_name` bytes), `ReadLink`, `ReadString`, and the
+real path of `LinuxPrimitives` and `MacPrimitives` use it. A name so listed has no normalized form, so every consumer
+that matches a name already refuses it (issue 44), and `NativeComponent` refuses to send it back to the kernel, which
+replaces the former silent substitution of U+FFFD by a refusal; a listing that does not record entry types does not look
+such a name up. `ReadLink` reads into a buffer one byte larger than the 4,096-byte limit and reports a longer target as
+an `IOException` instead of returning the truncated target `readlinkat` would give.
+
 #### Error Handling
 
 `OpenRoot` maps `ENOENT` and `ENOTDIR` to `FileNotFoundException`, `EACCES` to `UnauthorizedAccessException`, and every
@@ -191,6 +212,7 @@ descriptor waits for finalization.
 
 - FileSystemPrimitives: the interface, `FsHandle`, and the result and fact types
 - `PathRules.Posix` from the Paths subsystem (see *PathSyntax*)
+- *NativeComponent* (the name contract, `Require`, `RequireFullPath`)
 - The platform C library (`libc`) through source-generated `LibraryImport`
 
 #### Callers
