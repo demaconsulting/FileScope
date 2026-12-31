@@ -200,6 +200,14 @@ root is known (decision C13):
   single-link file, a folder with any link count, and a special file are allowed; the follow mode allows a hard-linked
   file; a null input throws `ArgumentNullException`.
 
+**FileScope-Policy-AccessEvaluator-LinkInTree** - the rule for a link found inside a tree that is being deleted
+(decision C18):
+
+- `AccessEvaluator_CheckLinkInTree_BlockRefusedNamingLinkWithinAndFollowAllowed` - the block mode refuses with
+  `LinkRefused`, `LinkPath` unset, the input as written, and a message that names the link below the top folder and says
+  that the block mode never touches a link; the within and follow modes allow it; only the block mode reports
+  `RefusesLinkInTree`; a null argument throws `ArgumentNullException`.
+
 **FileScope-Policy-AccessEvaluator-FolderCreation** - the place where the creation of a folder is decided, immediately
 before it is created (issue 56, issue 58):
 

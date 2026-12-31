@@ -18,7 +18,7 @@ produced meaningful, correctly formed output at every stage of the pipeline.
 
 FileAssert is invoked as a `dotnet tool` (`dotnet fileassert`) from
 `.github/workflows/build.yaml` after each PrintMark compilation step (Build Notes, Code
-Quality, Review Plan, Review Report, Design, Verification, User Guide, Requirements, and Trace
+Quality, Review Plan, Review Report, Design, Verification, User Guide, Security Model, Requirements, and Trace
 Matrix documents), and via
 `.fileassert.yaml` for its self-validation configuration. It is a stateless CLI invocation —
 each run reads a configuration/target file, asserts, and exits with a pass/fail code; there is

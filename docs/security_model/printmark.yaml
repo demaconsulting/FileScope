@@ -1,0 +1,27 @@
+---
+# FileScope Security Model, built by PrintMark. The pictures of sections 4 and the appendix are generated from
+# security-matrix.yaml into generated/ by tools/DemaConsulting.FileScope.SecurityMatrix before this project is compiled.
+printmark: 1
+language: en-US
+theme: [../theme/dema.theme.yaml]
+resource-path: [generated, ../images]
+heading-numbers: {enabled: true, depth: 3}
+pdfa: a3u
+parts:
+  - {id: cover, kind: cover, template: cover}
+  - {id: contents, kind: toc, title: Contents, depth: 3, start: next}
+  - id: security-model
+    start: next
+    files:
+      - title.txt
+      - introduction.md
+      - concepts.md
+      - levels.md
+      - heatmap.md
+      - principles.md
+      - pitfalls.md
+      - platform-gotchas.md
+      - maintenance.md
+      - prior-art.md
+      - command-line.md
+      - lookup.md

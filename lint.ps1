@@ -71,6 +71,7 @@ $checks = [ordered]@{
     versionmark = @{ Title = 'versionmark';      Skip = '.versionmark.yaml not changed' }
     reviewmark  = @{ Title = 'reviewmark';       Skip = 'no reviewed files changed' }
     sysml2tools = @{ Title = 'sysml2tools';      Skip = 'no SysML2 model files changed' }
+    'security-matrix' = @{ Title = 'security matrix'; Skip = 'the security matrix and its tool did not change' }
     format      = @{ Title = 'dotnet format';    Skip = 'no C# or project files changed' }
 }
 
@@ -163,6 +164,10 @@ if ($Changed) {
         $formatInclude = $formatScope.Include
 
         # [PROJECT-SPECIFIC] Add input filters for repository-specific checks here.
+
+        # Security matrix: the data file and the sources of the tool that checks it (the tool references the library, so
+        # a library change can change the fault names it validates)
+        $inputsChanged['security-matrix'] = Test-AnyMatch $files '^docs/security_model/security-matrix\.yaml$|^tools/DemaConsulting\.FileScope\.SecurityMatrix/|^src/DemaConsulting\.FileScope/Paths/PathErrors\.cs$'
 
         # A change to this script or the shared module changes the selection logic itself, so every selected
         # check runs over the whole repository (no input filter could say what it affects)
@@ -284,6 +289,18 @@ if ($run['doc-sets']) {
 }
 
 # [PROJECT-SPECIFIC] Add additional lint checks here.
+
+# --- SECURITY MATRIX SECTION ---
+# The staircase of the security matrix (docs/security_model/security-matrix.yaml): the shape of the file, the monotone
+# rule of every row, the tier staircase, the exceptions each row must declare, and the spelling rows. The same loader
+# serves the tests, which execute every cell against the library and check the staircase on the observed decisions.
+if ($run['security-matrix']) {
+    Write-Host "Linting: security matrix..."
+    dotnet run --project tools/DemaConsulting.FileScope.SecurityMatrix --configuration Release -- check docs/security_model/security-matrix.yaml
+    if ($LASTEXITCODE -ne 0) { $lintError = $true }
+} else {
+    Write-Skipped 'security-matrix'
+}
 
 # --- DOTNET LINTING SECTION ---
 # Runs compliance tools: reqstream, versionmark, reviewmark, sysml2tools.

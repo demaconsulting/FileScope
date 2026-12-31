@@ -105,6 +105,15 @@ refusal carries the expected `PathFault`.
     output is published by its commit, a stream over an existing file that is disposed without a commit leaves the old
     content, and the folder (holding a folder link to the outside) is then deleted whole through the same verified
     folders; the outside folder is unchanged.
+- `FileScope-Writing-TreeDeletionLinkInTree` and `FileScope-Writing-TreeDeletionLinkAtName` (decision C18):
+  - `WritingSubsystem_TreeDeletionAtBlock_LinkInTreeOrAtName_RefusedBeforeAnyEffect` - through the parent walker, the
+    evaluator, and the tree deleter together, at Block a tree that holds a folder link three levels down and a path that
+    is itself a folder link are each `LinkRefused` and a snapshot of the whole tree equals the one before; at Within and
+    Follow both are deleted, the links removed as names; the outside folder is unchanged in every mode.
+- `FileScope-Writing-TreeDeletionLinkScanFailClosed` (decision C18):
+  - `FileScope_DeleteTree_LinkInTree_BlockFaultOrderAndUnreadableFolderFailsClosed` (system test) - a tree with a folder
+    that cannot be listed is `LinkRefused` when it also holds a link, and fails with an access denial when it does not,
+    and nothing is deleted.
 - `FileScope-Writing-ScratchWorkspace`:
   - `FileScope_ScratchWorkspace_WriteCheckAndDispose_NoTraceAndLinkTargetKept` (system test) - a scratch workspace is
     written through its scope, checked, and disposed with a folder link and a hard link inside it; nothing is left and

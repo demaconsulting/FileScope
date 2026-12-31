@@ -1,0 +1,1477 @@
+---
+# The FileScope security matrix: the specification that the security model is built on.
+#
+# Every row is a scenario (an operation on an entry, or on a scope) and every row has one cell per level: Follow, Within
+# and Block (the columns, in increasing strictness). A cell says what the library does. The tests run EVERY cell
+# against the real library (FileScopeTests.SecurityMatrix.cs), so this picture is the tested specification; the
+# heatmaps are generated from it (tools/DemaConsulting.FileScope.SecurityMatrix), and the same tool checks the
+# staircase (lint.ps1 -Check security-matrix).
+#
+# Rules this data states (the owner's decisions):
+#   - A tier is defined by what the entry IS, not by which rule refuses it.
+#   - A security decision never compares path text: a spelling of an entry is decided on the entry (spellings below).
+#   - Going from Follow to Block a level never allows what a looser level refuses, and going down the tiers the refused
+#     region only grows. The exceptions are not hard-coded anywhere: each is a 'markers' entry of its row, and the
+#     check fails for an exception that is not declared and for one that is declared and does not occur.
+#
+# Cell forms (exactly one key each):
+#   {allow: <effect>}   the operation is allowed and has this observable effect (the hue of the cell)
+#   {refuse: <Fault>}   the operation is refused with this PathFault
+#   {config: <Fault>}   not an access decision: the scope cannot be created at this level (marker config-error)
+#   {na: <reason>}      nothing to decide at this level, because Follow has no roots (marker not-applicable)
+# Optional in a cell: requires (extra machine conditions), as (the members of the scenario this level replaces, a
+# stated stand-in, marker fixture-substitute), note, and on (the outcome where a platform condition holds, marker
+# platform-difference): {refuse: Denied, on: {hard-link-paths-ambiguous: {refuse: Denied}}} reads 'the cell says what it
+# says, except where the platform condition holds, where it says this'. The tests take the condition from the platform
+# primitives; the checks hold the staircase for the matrix as it reads on each such platform too.
+#
+# Scenario words are a closed vocabulary (tools/.../Vocabulary.cs); the test executor maps each to a fixture and a call.
+# Paths are relative to the root; {root}, {outside}, {base} and {other} stand for the absolute folders. {high}, {low} and
+# {fffe} stand for a lone high surrogate (U+D800), a lone low surrogate (U+DC00) and U+FFFE, the code points that no
+# Unicode normalization form can hold (a YAML file cannot spell a lone surrogate).
+schema: 1
+levels: [follow, within, block]
+
+tiers:
+  - {id: 0, name: ordinary}
+  - {id: 1, name: links that stay inside}
+  - {id: 2, name: links that escape}
+  - {id: 3, name: hard links}
+  - {id: 4, name: environment}
+  - {id: 5, name: structure and state}
+  - {id: 6, name: 'opted in (AHL, ARG)'}
+
+groups:
+  - {id: walk, title: Walk (any operation)}
+  - {id: read, title: Read}
+  - {id: write, title: Write}
+  - {id: name, title: Name operations}
+  - {id: gate, title: Gates and structure}
+  - {id: spelling, title: Spellings (the same entry named differently)}
+
+# The allowed outcomes. The kind is the hue (plain; at the link target; on the name itself), never a strictness.
+effects:
+  allowed: {kind: plain, label: allowed}
+  followed: {kind: plain, label: followed}
+  created: {kind: plain, label: created}
+  replaced: {kind: plain, label: replaced}
+  deleted: {kind: plain, label: deleted}
+  moved: {kind: plain, label: moved}
+  listed: {kind: plain, label: listed}
+  listed-reported: {kind: plain, label: 'listed, denied reported'}
+  exists-nothing-done: {kind: plain, label: 'exists, nothing created'}
+  reduced: {kind: plain, label: 'allowed, reduced'}
+  scope-created: {kind: plain, label: scope created}
+  landed-outside: {kind: plain, label: lands at the link target}
+  written-at-target: {kind: target, label: written at target}
+  target-created: {kind: target, label: target created}
+  link-replaced: {kind: name, label: link replaced}
+  name-replaced: {kind: name, label: name replaced}
+  link-removed: {kind: name, label: link removed}
+  link-moved: {kind: name, label: link moved}
+
+# What a cell may need from the machine, and why a cell can be skipped.
+requires:
+  symlink-file: file symbolic links (a privilege on Windows; a run that requires links fails instead of skipping)
+  hard-link: hard links on the scratch volume (a run that requires links fails instead of skipping)
+  native-primitives: the native primitives of the platform, which the injected mounts and file systems need
+  windows: Windows name rules
+  case-insensitive-fs: a scratch volume that ignores case
+  short-names: 8.3 names on the scratch volume (Windows)
+  second-volume: a writable folder on another mount (Linux and macOS)
+  lone-surrogate-names: a scratch volume that keeps a name with an unpaired surrogate as it is (NTFS; Linux and macOS
+    store names as UTF-8, which cannot spell one)
+
+# The platform conditions that a cell may state a different outcome for (on), and what each names. They are facts of the
+# platform that the library reports, not machine capabilities, so a cell is never skipped for one.
+platforms:
+  hard-link-paths-ambiguous: macOS, where the real path of a hard-linked file may name any of its links (the primitives
+    report HardLinkPathsAmbiguous), so a scope with deny patterns cannot match the name and fails closed with Denied
+    before the hard-link rule
+
+# The kinds of exception to the staircase, with the text the document prints.
+exceptions:
+  config-error: The scope cannot be created at this level (Follow has no roots and no deny patterns); this is a
+    caller mistake, not an access decision.
+  not-applicable: Follow has no roots, so there is nothing to refuse.
+  kind-difference: Allowed at two levels with a different action (Follow replaces the name, Within writes the target);
+    Within is bounded by the roots of the scope, Follow by the name.
+  option-row: The row sets an option of the scope, so its levels compare only for equal options.
+  fixture-substitute: The level cannot build the fixture (no file root at Follow, no injected mount); a stated stand-in
+    is run instead.
+  name-rule: A spelling the form of which is refused by a name rule (a trailing dot or space, an alternate stream, a
+    written 8.3 alias) before anything is looked up.
+  platform-difference: The outcome differs on a platform (stated by condition in the cell, marked with a dagger on the
+    heatmap); the staircase holds on that platform as well.
+
+rows:
+  # ------------------------------------------------------------------------------------------------------------------
+  # Tier 0: ordinary entries
+  # ------------------------------------------------------------------------------------------------------------------
+  - id: walk-plain-folder
+    tier: 0
+    group: walk
+    title: plain folder
+    oracle: [R1]
+    scenario: {op: read, way: plain, final: file}
+    cells:
+      follow: {allow: allowed}
+      within: {allow: allowed}
+      block: {allow: allowed}
+
+  - id: walk-missing-folder
+    tier: 0
+    group: walk
+    title: missing folder (a write creates it)
+    oracle: [W1]
+    scenario: {op: write, way: missing, final: missing}
+    cells:
+      follow: {allow: created}
+      within: {allow: created}
+      block: {allow: created}
+
+  - id: read-plain-file
+    tier: 0
+    group: read
+    title: plain file
+    oracle: [R1]
+    scenario: {op: read, final: file}
+    cells:
+      follow: {allow: allowed}
+      within: {allow: allowed}
+      block: {allow: allowed}
+
+  - id: write-plain-replaced
+    tier: 0
+    group: write
+    title: plain file replaced
+    scenario: {op: write, final: file}
+    cells:
+      follow: {allow: replaced}
+      within: {allow: replaced}
+      block: {allow: replaced}
+
+  - id: write-missing-created
+    tier: 0
+    group: write
+    title: missing name created
+    scenario: {op: write, final: missing}
+    cells:
+      follow: {allow: created}
+      within: {allow: created}
+      block: {allow: created}
+
+  - id: create-new-missing
+    tier: 0
+    group: name
+    title: CreateNew, missing name
+    scenario: {op: create-new, final: missing}
+    cells:
+      follow: {allow: created}
+      within: {allow: created}
+      block: {allow: created}
+
+  - id: create-new-existing
+    tier: 0
+    group: name
+    title: CreateNew, any existing entry
+    oracle: [C1]
+    scenario: {op: create-new, final: file}
+    variants:
+      - {final: folder}
+    cells:
+      follow: {refuse: Exists}
+      within: {refuse: Exists}
+      block: {refuse: Exists}
+
+  - id: delete-plain-file
+    tier: 0
+    group: name
+    title: Delete a plain file
+    scenario: {op: delete, final: file}
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {allow: deleted}
+
+  - id: move-plain-missing
+    tier: 0
+    group: name
+    title: Move a plain file to a missing name
+    scenario: {op: move, final: file, dst: missing}
+    cells:
+      follow: {allow: moved}
+      within: {allow: moved}
+      block: {allow: moved}
+
+  - id: move-no-overwrite-existing
+    tier: 0
+    group: name
+    title: Move onto an existing name, no overwrite
+    scenario: {op: move, final: file, dst: file, overwrite: false}
+    cells:
+      follow: {refuse: Exists}
+      within: {refuse: Exists}
+      block: {refuse: Exists}
+
+  - id: move-overwrite-plain
+    tier: 0
+    group: name
+    title: Move, overwrite a plain file
+    scenario: {op: move, final: file, dst: file, overwrite: true}
+    cells:
+      follow: {allow: replaced}
+      within: {allow: replaced}
+      block: {allow: replaced}
+
+  - id: gate-read-only-scope
+    tier: 0
+    group: gate
+    title: read-only scope, any change
+    oracle: [W10]
+    scenario: {op: write, final: file}
+    options: [read-only]
+    variants:
+      - {op: create-new}
+      - {op: delete}
+      - {op: create-folder, final: missing}
+      - {op: move, dst: missing}
+    cells:
+      follow: {refuse: Denied}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: create-folder-missing
+    tier: 0
+    group: name
+    title: CreateFolder, missing folder and parents
+    scenario: {tree: names, op: create-folder, path: new/a/b}
+    cells:
+      follow: {allow: created}
+      within: {allow: created}
+      block: {allow: created}
+
+  - id: create-folder-exists
+    tier: 0
+    group: name
+    title: CreateFolder, folder exists (or the root)
+    scenario: {tree: names, op: create-folder, path: folder}
+    variants:
+      - {path: .}
+    cells:
+      follow: {allow: exists-nothing-done}
+      within: {allow: exists-nothing-done}
+      block: {allow: exists-nothing-done}
+
+  - id: create-folder-over-file
+    tier: 0
+    group: name
+    title: CreateFolder over a file
+    scenario: {tree: names, op: create-folder, path: src.txt}
+    cells:
+      follow: {refuse: Exists}
+      within: {refuse: Exists}
+      block: {refuse: Exists}
+
+  - id: move-folder
+    tier: 0
+    group: name
+    title: Move a folder (creates missing folders)
+    scenario: {tree: names, op: move, path: dir, to: moved/dir2}
+    cells:
+      follow: {allow: moved}
+      within: {allow: moved}
+      block: {allow: moved}
+
+  - id: move-onto-existing-folder
+    tier: 0
+    group: name
+    title: Move onto a folder or itself, even with overwrite
+    scenario: {tree: names, op: move, path: dir, to: folder, overwrite: true}
+    variants:
+      - {path: dst.txt, to: dst.txt}
+    cells:
+      follow: {refuse: Exists}
+      within: {refuse: Exists}
+      block: {refuse: Exists}
+
+  - id: move-case-only-rename
+    tier: 0
+    group: name
+    title: Move, a case-only rename (the same entry)
+    scenario: {tree: names, op: move, path: dst.txt, to: DST.TXT, overwrite: true}
+    requires: [case-insensitive-fs]
+    cells:
+      follow: {refuse: Exists}
+      within: {refuse: Exists}
+      block: {refuse: Exists}
+
+  - id: delete-tree-control
+    tier: 0
+    group: gate
+    title: DeleteTree of a tree with no root and no link
+    scenario: {tree: roots, op: delete-tree, path: plain}
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {allow: deleted}
+
+  - id: file-root-sibling-control
+    tier: 0
+    group: gate
+    title: write beside the file of a file root
+    scenario: {tree: roots, op: write, path: sub/other.txt}
+    cells:
+      follow: {allow: replaced}
+      within: {allow: replaced}
+      block: {allow: replaced}
+
+  # ------------------------------------------------------------------------------------------------------------------
+  # Tier 1: links that stay inside
+  # ------------------------------------------------------------------------------------------------------------------
+  - id: walk-link-inside
+    tier: 1
+    group: walk
+    title: link to inside a root
+    scenario: {op: read, way: link-in, final: file}
+    cells:
+      follow: {allow: allowed}
+      within: {allow: allowed}
+      block: {refuse: LinkRefused}
+
+  - id: read-link-inside
+    tier: 1
+    group: read
+    title: link to inside
+    oracle: [R2, R4]
+    scenario: {op: read, final: link-in}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: followed}
+      within: {allow: followed}
+      block: {refuse: LinkRefused}
+
+  - id: write-link-inside
+    tier: 1
+    group: write
+    title: link to inside (same scope, writable)
+    oracle: [W2, W3]
+    scenario: {op: write, final: link-in}
+    requires: [symlink-file]
+    markers: [kind-difference]
+    cells:
+      follow: {allow: link-replaced}
+      within: {allow: written-at-target}
+      block: {refuse: LinkRefused}
+
+  - id: write-dangling-parent
+    tier: 1
+    group: write
+    title: dangling link, parent exists
+    scenario: {op: write, final: dangling-parent}
+    requires: [symlink-file]
+    markers: [kind-difference]
+    cells:
+      follow: {allow: link-replaced}
+      within: {allow: target-created}
+      block: {refuse: LinkRefused}
+
+  - id: create-new-over-link
+    tier: 1
+    group: name
+    title: CreateNew over a link (never follows)
+    oracle: [G5]
+    scenario: {op: create-new, final: link-in}
+    variants:
+      - {final: link-out}
+      - {final: dangling-parent}
+      - {final: folder-link-in}
+    requires: [symlink-file]
+    cells:
+      follow: {refuse: Exists}
+      within: {refuse: Exists}
+      block: {refuse: Exists}
+
+  - id: delete-link
+    tier: 1
+    group: name
+    title: Delete a link (any target)
+    oracle: [N1, N2, G1]
+    scenario: {op: delete, final: link-in}
+    variants:
+      - {final: link-out}
+      - {final: dangling-parent}
+      - {final: folder-link-in}
+      - {final: folder-link-out}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: link-removed}
+      within: {allow: link-removed}
+      block: {refuse: LinkRefused}
+
+  - id: delete-tree-link-inside
+    tier: 1
+    group: name
+    title: DeleteTree of a tree that holds a link (any depth)
+    oracle: [G1]
+    scenario: {tree: roots, op: delete-tree, path: free}
+    variants:
+      - {path: deep}
+      - {path: deep-in}
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {refuse: LinkRefused}
+
+  - id: delete-tree-link-file-inside
+    tier: 1
+    group: name
+    title: DeleteTree of a tree that holds a file link (any depth)
+    oracle: [G1]
+    scenario: {tree: roots-file-links, op: delete-tree, path: free-file}
+    variants:
+      - {path: deep-file}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {refuse: LinkRefused}
+
+  - id: delete-tree-link-name
+    tier: 1
+    group: name
+    title: DeleteTree of a path that is itself a link
+    oracle: [G1]
+    scenario: {tree: names, op: delete-tree, path: lnk-out}
+    variants:
+      - {path: lnk-in}
+    cells:
+      follow: {allow: link-removed}
+      within: {allow: link-removed}
+      block: {refuse: LinkRefused}
+
+  - id: move-link
+    tier: 1
+    group: name
+    title: Move a link (any target)
+    oracle: [N3]
+    scenario: {op: move, final: link-in, dst: missing}
+    variants:
+      - {final: link-out}
+      - {final: dangling-parent}
+      - {final: folder-link-in}
+      - {final: folder-link-out}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: link-moved}
+      within: {allow: link-moved}
+      block: {refuse: LinkRefused}
+
+  - id: move-onto-link
+    tier: 1
+    group: name
+    title: Move, overwrite a link (any target)
+    oracle: [N4]
+    scenario: {op: move, final: file, dst: link-out, overwrite: true}
+    variants:
+      - {dst: link-in}
+      - {dst: dangling-parent}
+      - {dst: folder-link-in}
+      - {dst: folder-link-out}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: link-replaced}
+      within: {allow: link-replaced}
+      block: {refuse: LinkRefused}
+
+  - id: nested-root-through-link-inside
+    tier: 1
+    group: gate
+    title: nested root named through a link to inside
+    oracle: [Z2]
+    scenario: {tree: scope-nested-link-in, op: create-scope}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: scope-created}
+      block: {refuse: LinkRefused}
+
+  - id: create-folder-over-folder-link-inside
+    tier: 1
+    group: name
+    title: CreateFolder over a link to a folder inside
+    scenario: {tree: names, op: create-folder, path: lnk-in}
+    cells:
+      follow: {allow: exists-nothing-done}
+      within: {allow: exists-nothing-done}
+      block: {refuse: LinkRefused}
+
+  - id: create-folder-over-file-link
+    tier: 1
+    group: name
+    title: CreateFolder over a file link or a dangling link
+    scenario: {op: create-folder, final: link-in}
+    variants:
+      - {final: dangling-parent}
+    requires: [symlink-file]
+    cells:
+      follow: {refuse: Exists}
+      within: {refuse: Exists}
+      block: {refuse: LinkRefused}
+
+  # ------------------------------------------------------------------------------------------------------------------
+  # Tier 2: links that escape
+  # ------------------------------------------------------------------------------------------------------------------
+  - id: walk-link-outside
+    tier: 2
+    group: walk
+    title: link to outside the roots
+    oracle: [R6]
+    scenario: {op: read, way: link-out, final: file}
+    cells:
+      follow: {allow: allowed}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  - id: write-below-link-outside
+    tier: 2
+    group: walk
+    title: write below a link to outside
+    oracle: [G9]
+    scenario: {op: write, way: link-out, final: missing}
+    cells:
+      follow: {allow: landed-outside}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  - id: walk-escape
+    tier: 2
+    group: walk
+    title: .. or absolute path leaving the roots
+    oracle: [R8]
+    scenario: {op: read, way: escape, final: file}
+    cells:
+      follow: {allow: allowed}
+      within: {refuse: OutsideRoots}
+      block: {refuse: OutsideRoots}
+
+  - id: read-link-outside
+    tier: 2
+    group: read
+    title: link to outside
+    oracle: [R3, R5]
+    scenario: {op: read, final: link-out}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: followed}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  - id: write-link-outside
+    tier: 2
+    group: write
+    title: link to outside
+    oracle: [W4, W5]
+    scenario: {op: write, final: link-out}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: link-replaced}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  - id: nested-root-through-link-outside
+    tier: 2
+    group: gate
+    title: nested root named through a link to outside
+    oracle: [Z1]
+    scenario: {tree: scope-nested-link-out, op: create-scope}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  - id: create-folder-over-folder-link-outside
+    tier: 2
+    group: name
+    title: CreateFolder over a link to a folder outside
+    scenario: {tree: names, op: create-folder, path: lnk-out}
+    cells:
+      follow: {allow: exists-nothing-done}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  - id: precedence-walk-before-name
+    tier: 2
+    group: walk
+    title: link on the way, then a hard-linked name
+    oracle: [G7b]
+    scenario: {op: write, way: link-out, final: hard}
+    requires: [hard-link]
+    cells:
+      follow: {allow: landed-outside}
+      within: {refuse: OutsideRoots}
+      block: {refuse: LinkRefused}
+
+  # ------------------------------------------------------------------------------------------------------------------
+  # Tier 3: hard links
+  # ------------------------------------------------------------------------------------------------------------------
+  - id: read-hard-linked
+    tier: 3
+    group: read
+    title: hard-linked file
+    oracle: [R7]
+    scenario: {op: read, final: hard}
+    requires: [hard-link]
+    cells:
+      follow: {allow: allowed}
+      within: {refuse: HardLinkRefused}
+      block: {refuse: HardLinkRefused}
+
+  - id: write-hard-linked
+    tier: 3
+    group: write
+    title: hard-linked file
+    oracle: [W8]
+    scenario: {op: write, final: hard}
+    requires: [hard-link]
+    cells:
+      follow: {allow: name-replaced}
+      within: {refuse: HardLinkRefused}
+      block: {refuse: HardLinkRefused}
+
+  - id: write-link-to-hard-linked
+    tier: 3
+    group: write
+    title: link whose target is hard-linked
+    oracle: [G8]
+    scenario: {op: write, final: link-hard}
+    requires: [symlink-file, hard-link]
+    cells:
+      follow: {allow: link-replaced}
+      within: {refuse: HardLinkRefused}
+      block: {refuse: LinkRefused}
+
+  - id: delete-hard-linked
+    tier: 3
+    group: name
+    title: Delete a hard-linked name
+    oracle: [G2]
+    scenario: {op: delete, final: hard}
+    requires: [hard-link]
+    cells:
+      follow: {allow: deleted}
+      within: {refuse: HardLinkRefused}
+      block: {refuse: HardLinkRefused}
+
+  - id: move-hard-linked
+    tier: 3
+    group: name
+    title: Move a hard-linked name
+    oracle: [G2]
+    scenario: {op: move, final: hard, dst: missing}
+    requires: [hard-link]
+    cells:
+      follow: {allow: moved}
+      within: {refuse: HardLinkRefused}
+      block: {refuse: HardLinkRefused}
+
+  - id: move-onto-hard-linked
+    tier: 3
+    group: name
+    title: Move, overwrite a hard-linked name
+    oracle: [G3]
+    scenario: {op: move, final: file, dst: hard, overwrite: true}
+    requires: [hard-link]
+    cells:
+      follow: {allow: name-replaced}
+      within: {refuse: HardLinkRefused}
+      block: {refuse: HardLinkRefused}
+
+  # ------------------------------------------------------------------------------------------------------------------
+  # Tier 4: environment
+  # ------------------------------------------------------------------------------------------------------------------
+  - id: walk-other-mount
+    tier: 4
+    group: walk
+    title: other local mount
+    scenario: {op: read, way: mount, final: file}
+    requires: [native-primitives]
+    cells:
+      follow: {allow: allowed}
+      within: {refuse: MountCrossing}
+      block: {refuse: MountCrossing}
+
+  - id: walk-network
+    tier: 4
+    group: walk
+    title: network, FAT or unknown file system
+    oracle: [R9]
+    scenario: {op: read, way: network, final: file}
+    requires: [native-primitives]
+    cells:
+      follow: {allow: allowed}
+      within: {refuse: NetworkRefused}
+      block: {refuse: NetworkRefused}
+
+  - id: scope-root-on-network
+    tier: 4
+    group: gate
+    title: a root on a network, FAT or unknown file system
+    scenario: {tree: root-on-network, op: create-scope}
+    requires: [native-primitives]
+    cells:
+      follow: {allow: scope-created}
+      within: {refuse: NetworkRefused}
+      block: {refuse: NetworkRefused}
+
+  - id: move-across-volumes
+    tier: 4
+    group: name
+    title: Move across volumes (nothing is copied)
+    oracle: [N5]
+    scenario: {tree: mounts, op: move, path: one/f.txt, to: two/new/deeper/f.txt}
+    requires: [native-primitives]
+    markers: [fixture-substitute]
+    cells:
+      follow:
+        refuse: MountCrossing
+        requires: [second-volume]
+        as: {tree: other-volume, to: '{other}/f.txt'}
+        note: a real second volume stands in for the injected mount
+      within: {refuse: MountCrossing}
+      block: {refuse: MountCrossing}
+
+  - id: move-link-across-volumes
+    tier: 4
+    group: name
+    title: Move a link across volumes (the link rule first)
+    oracle: [G7c]
+    scenario: {tree: mounts, op: move, path: one/lnk, to: two/lnk}
+    requires: [native-primitives]
+    markers: [fixture-substitute]
+    cells:
+      follow:
+        refuse: MountCrossing
+        requires: [second-volume]
+        as: {tree: other-volume, to: '{other}/lnk'}
+        note: a real second volume stands in for the injected mount
+      within: {refuse: MountCrossing}
+      block: {refuse: LinkRefused}
+
+  # ------------------------------------------------------------------------------------------------------------------
+  # Tier 5: structure and state
+  # ------------------------------------------------------------------------------------------------------------------
+  - id: write-link-file-root
+    tier: 5
+    group: write
+    title: link into a file root (read-only)
+    oracle: [W6]
+    scenario: {tree: roots, op: write, final: link-ro}
+    requires: [symlink-file]
+    markers: [fixture-substitute]
+    cells:
+      follow:
+        allow: link-replaced
+        as: {tree: plain, final: link-in}
+        note: Follow has no roots; a link to a file inside stands in
+      within: {refuse: Denied}
+      block: {refuse: LinkRefused}
+
+  - id: write-dangling-no-parent
+    tier: 5
+    group: write
+    title: dangling link, parent missing
+    oracle: [W7]
+    scenario: {op: write, final: dangling-no-parent}
+    requires: [symlink-file]
+    cells:
+      follow: {allow: link-replaced}
+      within: {refuse: NotFound}
+      block: {refuse: LinkRefused}
+
+  - id: gate-move-root
+    tier: 5
+    group: gate
+    title: Move a root, or a folder holding one
+    oracle: [N6]
+    scenario: {tree: roots, op: move, path: holder, to: moved-holder}
+    variants:
+      - {path: holder/inner}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: NotRegularFile}
+      block: {refuse: NotRegularFile}
+
+  - id: gate-move-into-file-root
+    tier: 5
+    group: gate
+    title: Move onto the file of a file root
+    oracle: [N7]
+    scenario: {tree: roots, op: move, path: a.txt, to: '{outside}/secret.txt', overwrite: true}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: precedence-read-only-first
+    tier: 5
+    group: gate
+    title: read-only scope, link on the way, hard-linked name
+    oracle: [G7a]
+    scenario: {op: write, way: link-out, final: hard}
+    options: [read-only]
+    requires: [hard-link]
+    cells:
+      follow: {refuse: Denied}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: create-folder-dangling-no-parent
+    tier: 5
+    group: name
+    title: CreateFolder over a dangling link (folder missing)
+    scenario: {op: create-folder, final: dangling-no-parent}
+    requires: [symlink-file]
+    cells:
+      follow:
+        refuse: Exists
+        note: 'rule G5: a create-new operation gives Exists for any entry at the name and never follows it'
+      within: {refuse: NotFound}
+      block: {refuse: LinkRefused}
+
+  - id: create-folder-file-root
+    tier: 5
+    group: gate
+    title: CreateFolder where the only root is a file root
+    scenario: {tree: file-root-only, op: create-folder, path: '{outside}/secret.txt'}
+    variants:
+      - {op: write}
+      - {op: delete}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: create-folder-over-file-root-leaf
+    tier: 5
+    group: gate
+    title: CreateFolder over a file root's file (folder root)
+    scenario: {tree: roots, op: create-folder, path: sub/shared.txt}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: Exists}
+      block: {refuse: Exists}
+
+  - id: move-folder-into-own-subtree
+    tier: 5
+    group: gate
+    title: Move a folder into its own subtree
+    scenario: {tree: names, op: move, path: dir, to: dir/sub/inner}
+    cells:
+      follow: {refuse: Unsupported}
+      within: {refuse: Unsupported}
+      block: {refuse: Unsupported}
+
+  # Decision C16: a scope never destroys or moves a root
+  - id: delete-file-root-leaf
+    tier: 5
+    group: gate
+    title: change a file root's file (via a folder root)
+    scenario: {tree: roots, op: delete, path: sub/shared.txt}
+    variants:
+      - {op: write}
+      - {op: delete-if}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: delete-hard-link-of-file-root
+    tier: 5
+    group: gate
+    title: Delete a hard link of the file of a file root
+    scenario: {tree: roots-hard, op: delete, path: hl-shared.txt}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [not-applicable, option-row]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: delete-tree-holder
+    tier: 5
+    group: gate
+    title: DeleteTree of a root or a holder of one
+    scenario: {tree: roots, op: delete-tree, path: holder}
+    variants:
+      - {path: holder/inner}
+      - {path: sub}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: NotRegularFile}
+      block: {refuse: NotRegularFile}
+
+  - id: delete-tree-file-root-leaf
+    tier: 5
+    group: gate
+    title: DeleteTree of the file of a file root
+    scenario: {tree: roots, op: delete-tree, path: sub/shared.txt}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: delete-empty-folder-root
+    tier: 5
+    group: gate
+    title: DeleteEmptyFolder of a root
+    scenario: {tree: roots, op: delete-empty, path: empty-root}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: NotRegularFile}
+      block: {refuse: NotRegularFile}
+
+  - id: delete-empty-folder-holder
+    tier: 5
+    group: gate
+    title: DeleteEmptyFolder of a folder holding a root
+    scenario: {tree: roots, op: delete-empty, path: holder}
+    markers: [not-applicable]
+    cells:
+      follow: {na: no-roots}
+      within: {refuse: NotEmpty}
+      block: {refuse: NotEmpty}
+
+  # Decision C17: deny patterns (docs/secrets/** and **/.git unless the row says otherwise)
+  - id: deny-control-read
+    tier: 0
+    group: gate
+    title: control, read what no pattern matches
+    scenario: {tree: deny, op: read, path: docs/public.md}
+    variants:
+      - {path: src/app.cs}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: allowed}
+      block: {allow: allowed}
+
+  - id: deny-control-write
+    tier: 0
+    group: gate
+    title: control, write and create what no pattern matches
+    scenario: {tree: deny, op: write, path: docs/ok.txt}
+    variants:
+      - {op: create-new, path: docs/ok2.txt}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: created}
+      block: {allow: created}
+
+  - id: deny-control-move
+    tier: 0
+    group: gate
+    title: control, move what no pattern matches
+    scenario: {tree: deny, op: move, path: docs/public.md, to: docs/ok/public.md}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: moved}
+      block: {allow: moved}
+
+  - id: deny-control-list
+    tier: 0
+    group: gate
+    title: control, list a folder with no denied entry
+    scenario: {tree: deny, op: list, path: other}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: listed}
+      block: {allow: listed}
+
+  - id: deny-read-denied
+    tier: 5
+    group: gate
+    title: read, stat or list a denied entry
+    scenario: {tree: deny, op: read, path: docs/secrets/key.txt}
+    variants:
+      - {op: info}
+      - {op: real-path}
+      - {op: list, path: docs/secrets}
+      - {path: src/.git/config}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-read-missing-below-denied
+    tier: 5
+    group: gate
+    title: read a missing name below a denied folder (residual)
+    scenario: {tree: deny, op: read, path: docs/secrets/missing.txt}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: NotFound}
+      block: {refuse: NotFound}
+
+  - id: deny-write-denied
+    tier: 5
+    group: gate
+    title: write, create, CreateFolder at a denied name
+    scenario: {tree: deny, op: write, path: docs/secrets/key.txt}
+    variants:
+      - {path: docs/secrets/new.txt}
+      - {path: docs/secrets/a/b/new.txt}
+      - {op: create-new, path: docs/secrets/new2.txt}
+      - {op: create-folder, path: docs/secrets/sub}
+      - {op: create-folder, path: docs/secrets/empty}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-delete-denied
+    tier: 5
+    group: gate
+    title: delete a denied entry, or a tree holding one
+    scenario: {tree: deny, op: delete, path: docs/secrets/key.txt}
+    variants:
+      - {op: delete-if}
+      - {op: delete-empty, path: docs/secrets/empty}
+      - {op: delete-tree, path: docs/secrets}
+      - {op: delete-tree, path: docs}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-move-denied
+    tier: 5
+    group: gate
+    title: move into or out of a denied area (or a holder)
+    scenario: {tree: deny, op: move, path: docs/secrets/key.txt, to: docs/moved.txt}
+    variants:
+      - {path: docs/public.md, to: docs/secrets/public.md}
+      - {path: docs/public.md, to: docs/secrets/fresh/public.md}
+      - {path: docs/secrets/nested, to: docs/nested}
+      - {path: src/.git, to: src/dot-git}
+      - {path: docs, to: pub}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-list-reports
+    tier: 0
+    group: gate
+    title: list a folder holding a denied entry (reported)
+    scenario: {tree: deny, op: list, path: src}
+    variants:
+      - {path: docs}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: listed-reported}
+      block: {allow: listed-reported}
+
+  - id: deny-read-through-link
+    tier: 5
+    group: gate
+    title: read through a link whose target is denied
+    scenario: {tree: deny, op: read, path: docs/innocent/key.txt}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: LinkRefused}
+
+  - id: deny-hard-linked
+    tier: 5
+    group: gate
+    title: read a hard-linked denied file (deny decides first)
+    scenario: {tree: deny-hard, op: read, path: docs/secrets/hl.txt}
+    requires: [hard-link]
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  # The allowed name of a hard link to a denied file. Deny decides first on every platform, then the hard-link rule (G7),
+  # but where the real path of a hard-linked file may name any of its links the name cannot be matched, so deny fails closed
+  # and the answer is Denied instead of HardLinkRefused (both refuse; the difference only over-blocks).
+  - id: deny-hard-alias
+    tier: 5
+    group: gate
+    title: read the allowed name of a hard link to a denied file
+    scenario: {tree: deny-hard-alias, op: read, path: docs/alias.txt}
+    requires: [hard-link]
+    markers: [config-error, platform-difference]
+    cells:
+      follow: {config: InvalidOption}
+      within:
+        refuse: HardLinkRefused
+        on: {hard-link-paths-ambiguous: {refuse: Denied}}
+      block:
+        refuse: HardLinkRefused
+        on: {hard-link-paths-ambiguous: {refuse: Denied}}
+
+  # Names with no Unicode normalization form (an unpaired surrogate or U+FFFE; issue 44). Such a name is never matched as it
+  # is, because a spelling that avoids the normalized comparison could avoid a pattern that matches its normalized
+  # spelling, so where deny patterns are set it is refused (fail closed): Denied for a final name, for a name that a
+  # subtree scan meets (nothing is moved or deleted), and for a real name on disk; a listing leaves it out and reports it.
+  # With no deny pattern it is no reason to refuse. The patterns are '**/.git' alone, so the name is the only reason.
+  - id: deny-invalid-final-name
+    tier: 5
+    group: gate
+    title: change at a final name with no normalized form
+    scenario: {tree: deny, op: write, path: "docs/a{high}b", deny: ["**/.git"]}
+    variants:
+      - {path: "docs/a{low}b"}
+      - {path: "docs/a{fffe}b"}
+      - {path: "docs/a{high}b/f.txt"}
+      - {op: create-new}
+      - {op: create-folder}
+      - {op: delete}
+      - {op: move, path: docs/public.md, to: "docs/a{high}b"}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-invalid-listed
+    tier: 0
+    group: gate
+    title: list a folder that holds an entry with no normalized form (reported)
+    scenario: {tree: invalid-injected, op: list, path: docs, deny: ["**/.git"]}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: listed-reported}
+      block: {allow: listed-reported}
+
+  - id: deny-invalid-held
+    tier: 5
+    group: gate
+    title: delete or move a tree that holds an entry with no normalized form
+    scenario: {tree: invalid-injected, op: delete-tree, path: docs, deny: ["**/.git"]}
+    variants:
+      - {op: move, to: moved}
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-invalid-disk-read
+    tier: 5
+    group: gate
+    title: read or list a real entry whose name has no normalized form
+    scenario: {tree: invalid-disk, op: read, path: "docs/lone{high}.txt", deny: ["**/.git"]}
+    variants:
+      - {path: "docs/dir{low}/inner.txt"}
+      - {op: list, path: "docs/dir{low}"}
+      - {op: delete-tree, path: docs}
+    requires: [lone-surrogate-names]
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: Denied}
+      block: {refuse: Denied}
+
+  - id: deny-invalid-disk-listed
+    tier: 0
+    group: gate
+    title: list a folder that holds a real entry whose name has no normalized form (reported)
+    scenario: {tree: invalid-disk, op: list, path: docs, deny: ["**/.git"]}
+    requires: [lone-surrogate-names]
+    markers: [config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {allow: listed-reported}
+      block: {allow: listed-reported}
+
+  - id: deny-control-invalid-name
+    tier: 0
+    group: gate
+    title: control, read a real entry whose name has no normalized form where no pattern is set
+    scenario: {tree: invalid-disk, op: read, path: "docs/lone{high}.txt"}
+    variants:
+      - {path: "docs/dir{low}/inner.txt"}
+    requires: [lone-surrogate-names]
+    cells:
+      follow: {allow: allowed}
+      within: {allow: allowed}
+      block: {allow: allowed}
+
+  # ------------------------------------------------------------------------------------------------------------------
+  # Tier 6: opted in (the options AllowHardLinks and AcceptReducedGuarantees; levels compare for equal options only)
+  # ------------------------------------------------------------------------------------------------------------------
+  - id: walk-network-accepted
+    tier: 6
+    group: walk
+    title: network, FAT or unknown file system + ARG
+    oracle: [R10]
+    scenario: {op: read, way: network, final: file}
+    options: [accept-reduced]
+    requires: [native-primitives]
+    markers: [option-row]
+    cells:
+      follow: {allow: allowed}
+      within: {allow: reduced}
+      block: {allow: reduced}
+
+  - id: deny-fat-alias-arg
+    tier: 6
+    group: gate
+    title: the 8.3 alias of a denied name on a FAT volume + ARG
+    scenario: {tree: deny-fat, op: write, path: "docs/LONGFI~1.TXT", deny: ["docs/LongFileName.txt"]}
+    variants:
+      - {op: create-new}
+      - {op: delete}
+      - {op: move, path: docs/public.md, to: "docs/LONGFI~1.TXT"}
+    options: [accept-reduced]
+    requires: [native-primitives]
+    markers: [option-row, config-error]
+    cells:
+      follow: {config: InvalidOption}
+      within: {refuse: ShortName}
+      block: {refuse: ShortName}
+
+  - id: read-hard-linked-ahl
+    tier: 6
+    group: read
+    title: hard-linked file + AHL
+    scenario: {op: read, final: hard}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [option-row]
+    cells:
+      follow: {allow: allowed}
+      within: {allow: allowed}
+      block: {allow: allowed}
+
+  - id: deny-hard-alias-ahl
+    tier: 6
+    group: gate
+    title: read the allowed name of a hard link to a denied file + AHL
+    scenario: {tree: deny-hard-alias, op: read, path: docs/alias.txt}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [config-error, option-row, platform-difference]
+    cells:
+      follow: {config: InvalidOption}
+      within:
+        allow: allowed
+        on: {hard-link-paths-ambiguous: {refuse: Denied}}
+      block:
+        allow: allowed
+        on: {hard-link-paths-ambiguous: {refuse: Denied}}
+
+  - id: write-hard-linked-ahl
+    tier: 6
+    group: write
+    title: hard-linked file + AHL
+    oracle: [W9]
+    scenario: {op: write, final: hard}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [option-row]
+    cells:
+      follow: {allow: name-replaced}
+      within: {allow: name-replaced}
+      block: {allow: name-replaced}
+
+  - id: write-link-to-hard-linked-ahl
+    tier: 6
+    group: write
+    title: link whose target is hard-linked + AHL
+    oracle: [G8a]
+    scenario: {op: write, final: link-hard}
+    options: [allow-hard-links]
+    requires: [symlink-file, hard-link]
+    markers: [option-row, kind-difference]
+    cells:
+      follow: {allow: link-replaced}
+      within: {allow: written-at-target}
+      block: {refuse: LinkRefused}
+
+  - id: delete-hard-linked-ahl
+    tier: 6
+    group: name
+    title: Delete a hard-linked name + AHL
+    scenario: {op: delete, final: hard}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [option-row]
+    cells:
+      follow: {allow: deleted}
+      within: {allow: deleted}
+      block: {allow: deleted}
+
+  - id: move-hard-linked-ahl
+    tier: 6
+    group: name
+    title: Move a hard-linked name + AHL
+    oracle: [G2a]
+    scenario: {op: move, final: hard, dst: missing}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [option-row]
+    cells:
+      follow: {allow: moved}
+      within: {allow: moved}
+      block: {allow: moved}
+
+  - id: move-onto-hard-linked-ahl
+    tier: 6
+    group: name
+    title: Move, overwrite a hard-linked name + AHL
+    oracle: [G3a]
+    scenario: {op: move, final: file, dst: hard, overwrite: true}
+    options: [allow-hard-links]
+    requires: [hard-link]
+    markers: [option-row]
+    cells:
+      follow: {allow: name-replaced}
+      within: {allow: name-replaced}
+      block: {allow: name-replaced}
+
+# Spellings: the same scenario with the path written differently. A level that is not listed has the cell of the base
+# row. A spelling is never looser than the plain spelling; where the form itself is refused first, the name rule is
+# declared (marker name-rule).
+spellings:
+  - id: spell-deny-case
+    base: deny-read-denied
+    spelling: case
+    path: DOCS/SECRETS/KEY.TXT
+    requires: [case-insensitive-fs]
+
+  - id: spell-deny-dot-segment
+    base: deny-read-denied
+    spelling: dot segments
+    path: ./docs/./secrets/../secrets/key.txt
+
+  - id: spell-deny-double-separator
+    base: deny-read-denied
+    spelling: doubled separator
+    path: docs//secrets//key.txt
+
+  - id: spell-deny-absolute
+    base: deny-read-denied
+    spelling: absolute path
+    path: '{root}/docs/secrets/key.txt'
+
+  - id: spell-deny-extended-prefix
+    base: deny-read-denied
+    spelling: extended prefix
+    path: '\\?\{root}\docs\secrets\key.txt'
+    requires: [windows]
+
+  - id: spell-deny-trailing-dot
+    base: deny-read-denied
+    spelling: trailing dot
+    path: docs/secrets/key.txt.
+    requires: [windows]
+    markers: [name-rule]
+    cells:
+      within: {refuse: InvalidName}
+      block: {refuse: InvalidName}
+
+  - id: spell-deny-trailing-space
+    base: deny-read-denied
+    spelling: trailing space
+    path: 'docs/secrets/key.txt '
+    requires: [windows]
+    markers: [name-rule]
+    cells:
+      within: {refuse: InvalidName}
+      block: {refuse: InvalidName}
+
+  - id: spell-deny-stream
+    base: deny-read-denied
+    spelling: alternate stream
+    path: 'docs/secrets/key.txt:s'
+    requires: [windows]
+    markers: [name-rule]
+    cells:
+      within: {refuse: AlternateStream}
+      block: {refuse: AlternateStream}
+
+  - id: spell-deny-short-name
+    base: deny-read-denied
+    spelling: written 8.3 alias
+    path: docs/SECRET~1/key.txt
+    requires: [windows, short-names]
+    markers: [name-rule]
+    cells:
+      within: {refuse: ShortName}
+      block: {refuse: ShortName}
+
+  - id: spell-file-root-case
+    base: delete-file-root-leaf
+    spelling: case
+    path: SUB/SHARED.TXT
+    requires: [case-insensitive-fs]
+
+  - id: spell-file-root-dot-segment
+    base: delete-file-root-leaf
+    spelling: dot segments
+    path: sub/./../sub/shared.txt
+
+  - id: spell-file-root-extended-prefix
+    base: delete-file-root-leaf
+    spelling: extended prefix
+    path: '\\?\{root}\sub\shared.txt'
+    requires: [windows]
+
+  - id: spell-holder-case
+    base: delete-tree-holder
+    spelling: case
+    path: HOLDER
+    requires: [case-insensitive-fs]
+
+  - id: spell-holder-dot-segment
+    base: delete-tree-holder
+    spelling: dot segments
+    path: ./holder/../holder
+
+  - id: spell-holder-extended-prefix
+    base: delete-tree-holder
+    spelling: extended prefix
+    path: '\\?\{root}\holder'
+    requires: [windows]
+
+  - id: spell-escape-dot-segment
+    base: walk-escape
+    spelling: dot segments
+    path: ../outside/./t.txt
+
+  - id: spell-escape-absolute
+    base: walk-escape
+    spelling: absolute path
+    path: '{outside}/t.txt'
+
+  - id: spell-escape-extended-prefix
+    base: walk-escape
+    spelling: extended prefix
+    path: '\\?\{outside}\t.txt'
+    requires: [windows]

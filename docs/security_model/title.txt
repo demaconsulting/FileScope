@@ -1,0 +1,14 @@
+---
+title: FileScope Security Model
+subtitle: What the three security levels promise, and how that stays true
+author: DEMA Consulting
+description: Security Model for FileScope
+lang: en-US
+keywords:
+  - FileScope
+  - .NET
+  - Library
+  - Security
+  - File System
+  - Path Traversal
+---

@@ -32,7 +32,8 @@ reference in the package's `api/` folder documents the members.
 - **FS-FEAT-014**: In-memory matching: the glob engine matches zip entries and report paths without disk access
 - **FS-FEAT-015**: Scratch workspaces: `ScratchDirectory` creates a unique owner-only temporary folder for a tool or a
   test and removes it without following links
-- **FS-FEAT-016**: Link-safe tree deletion: `DeleteTree` removes a folder tree and never follows a link
+- **FS-FEAT-016**: Link-safe tree deletion: `DeleteTree` removes a folder tree and never follows a link; the block
+  level, which never touches a link, refuses a tree that contains one
 - **FS-FEAT-017**: Real paths: `GetRealPath`, `TryGetRealPath`, and `FinalPath` report the real path with links resolved
   and the on-disk case, also for a missing leaf
 - **FS-FEAT-018**: File identity: `FileId`, `Scope.IsSameFile`, and `FileId.IsSameFile` tell whether two paths,

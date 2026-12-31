@@ -290,6 +290,41 @@ public class PolicySubsystemTests
     }
 
     /// <summary>
+    ///     Validates decision C18 through the evaluator, the walker, and the tree deleter together: the block mode, and
+    ///     only it, asks for the scan for a link and refuses a tree that holds one with LinkRefused, naming the link below
+    ///     the top folder, while the within and follow modes allow the link to be removed as a name.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_TreeLinkRule_LinkInTree_DecidedPerMode()
+    {
+        foreach (var mode in Enum.GetValues<LinkMode>())
+        {
+            // Arrange: root/work/a/link -> outside folder
+            using var tree = new TestTree();
+            tree.Write("work/a/f.txt");
+            tree.FolderLink("work/a/link", tree.Outside);
+            using var scope = tree.Open(mode);
+
+            // Act
+            var evaluator = scope.Walker.Evaluator;
+            var rule = evaluator.CheckLinkInTree("work", "a/link");
+            var deleted = scope.Deleter.DeleteTree("work", refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(mode == LinkMode.Block, evaluator.RefusesLinkInTree);
+            Assert.Equal(mode == LinkMode.Block ? PathFault.LinkRefused : PathFault.None, rule.Fault);
+            Assert.Equal(rule.Fault, deleted.Fault);
+            Assert.Equal(mode != LinkMode.Block, !Directory.Exists(tree.R("work")));
+            if (mode == LinkMode.Block)
+            {
+                Assert.Contains("'a/link'", deleted.Message, StringComparison.Ordinal);
+                Assert.True(File.Exists(tree.R("work/a/f.txt")), label);
+            }
+        }
+    }
+
+    /// <summary>
     ///     Validates the name rules of an operation that never follows a link (G1 and G2) through the evaluator, the
     ///     walker, and the writer together, on a deletion: Block refuses a link naming it while Within and Follow remove
     ///     the link and keep its target, a hard-linked name is refused in the contained modes unless hard links are

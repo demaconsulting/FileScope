@@ -208,20 +208,23 @@ on the name under the owner's rules G1 and G2 (decision C14):** at `block` a sym
 refused with `HardLinkRefused` unless `AllowHardLinks`, and then only that name is removed; a tool that removed a stale
 link from a `block` scope must use a scope at `within` or `follow`, or remove the link by other means, and a tool that
 deleted a hard-linked name sets `AllowHardLinks`. `within` and `follow` still remove a link itself, never its target,
-and `DeleteTree`, `DeleteEmptyFolder`, and `DeleteIf` do not change, except by the root rule of the next item; the entry
-a `Delete` or a `Move` acts on is now verified as the name is removed or renamed, so a name swapped after the decision
-is refused with `Changed` and nothing is removed or moved (threat model R30 and R32). (6) **A scope never destroys or
-moves a root (decision C16):** a folder that is a root or holds a nested root (or the folder of a file root's file) is
-refused by `DeleteTree` with `NotRegularFile` before anything is deleted, and the file of a file root is `Denied` for
-`Delete`, `DeleteIf`, `DeleteTree`, and a replacing write, also when a folder root of the same scope holds it (a host
-that granted a file both ways and wrote it through the folder root now gets `Denied`; it drops the file root). `Follow`
-and `Scope.Trusted()` write exactly as before (a link at the written name is replaced as a name, and a link to a folder
-on the way is followed like any path, so a level-1 write can land outside a folder you think of as your own); the owner
-decided on 2026-12-29 (comment on issue 55) that they keep replacing the name and never write through it at the final
-name. **Decision C14 (2026-12-29)** also fixes which refusal is reported when several apply (the gates, then the first
-fault of the walk, then the rule of the final name, then the operation's own check; implemented in this release). Its
-rules for `Move` (G2, G3, and G6) are in effect in this release: a move never follows a link, a moved link is not
-checked again, and a hard-linked name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
+and `DeleteEmptyFolder` and `DeleteIf` do not change, except by the root rule of the next item; **`DeleteTree` at
+`block` now refuses a tree that contains a link at any depth, or a path that is itself a link, with `LinkRefused` before
+anything is deleted (decision C18)**, where 0.1.0 to 0.3.0 removed the link as a link (`within` and `follow` still do,
+and a tool that deletes such a tree through a `block` scope removes the link by other means first or uses a lower
+level); the entry a `Delete` or a `Move` acts on is now verified as the name is removed or renamed, so a name swapped
+after the decision is refused with `Changed` and nothing is removed or moved (threat model R30 and R32). (6) **A scope
+never destroys or moves a root (decision C16):** a folder that is a root or holds a nested root (or the folder of a file
+root's file) is refused by `DeleteTree` with `NotRegularFile` before anything is deleted, and the file of a file root is
+`Denied` for `Delete`, `DeleteIf`, `DeleteTree`, and a replacing write, also when a folder root of the same scope holds
+it (a host that granted a file both ways and wrote it through the folder root now gets `Denied`; it drops the file
+root). `Follow` and `Scope.Trusted()` write exactly as before (a link at the written name is replaced as a name, and a
+link to a folder on the way is followed like any path, so a level-1 write can land outside a folder you think of as your
+own); the owner decided on 2026-12-29 (comment on issue 55) that they keep replacing the name and never write through it
+at the final name. **Decision C14 (2026-12-29)** also fixes which refusal is reported when several apply (the gates,
+then the first fault of the walk, then the rule of the final name, then the operation's own check; implemented in this
+release). Its rules for `Move` (G2, G3, and G6) are in effect in this release: a move never follows a link, a moved link
+is not checked again, and a hard-linked name needs `AllowHardLinks`. `CHANGELOG.md` lists the changes per consumer.
 
 **Planned (not in the API, not frozen):** `Scope.ReplaceInPlace`, `ConfigLocator`, `VariableExpander`, and
 `ConfigSearchStop`. (`ScopeOptions.DenyPatterns` was planned and is now an unreleased 0.4.0 addition, see above.) The

@@ -413,10 +413,15 @@ jobs:
       # This section installs all required dependencies and tools for document generation.
       # Downstream projects: Add any additional dependency installations here.
 
+      # The security matrix tool (tools/DemaConsulting.FileScope.SecurityMatrix) references the library project, which
+      # targets net11.0 as well, so the .NET 11 SDK is installed next to the one that PrintMark needs, as in the jobs
+      # that build the solution.
       - name: Setup dotnet
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.x
+          dotnet-version: |
+            10.x
+            11.x
 
       - name: Restore Tools
         run: dotnet tool restore
@@ -807,9 +812,49 @@ jobs:
           --results artifacts/fileassert-user-guide.trx
           user-guide
 
+      # === COMPILE SECURITY MODEL ===
+      # This section generates the Security Model document using PrintMark. Its heatmaps are drawn from the security
+      # matrix (docs/security_model/security-matrix.yaml) by the matrix tool, which refuses to draw a matrix that fails
+      # the staircase check; the pictures go to the git-ignored docs/security_model/generated/ and PrintMark draws the
+      # Vega-Lite sources itself. FileAssert validates that the PDF output contains expected content.
+      # Downstream projects: Add any additional security model steps here.
+
+      - name: Create security model output directory
+        shell: bash
+        run: mkdir -p docs/security_model/generated
+
+      - name: Generate Security Model heatmaps
+        run: >
+          dotnet run
+          --project tools/DemaConsulting.FileScope.SecurityMatrix
+          --configuration Release
+          --
+          generate
+          --matrix docs/security_model/security-matrix.yaml
+          --output docs/security_model/generated
+          --split 30
+
+      - name: Generate Security Model PDF with PrintMark
+        env:
+          VERSION: ${{ inputs.version }}
+        shell: bash
+        run: >
+          dotnet printmark
+          --project docs/security_model/printmark.yaml
+          --meta version="$VERSION"
+          --meta date="$(date +'%Y-%m-%d')"
+          --strict
+          --output "docs/generated/FileScope Security Model.pdf"
+
+      - name: Assert Security Model Documents with FileAssert
+        run: >
+          dotnet fileassert
+          --results artifacts/fileassert-security-model.trx
+          security-model
+
       # === FILEASSERT SELF-VALIDATION ===
-      # By this point PrintMark has produced 7 validated documents
-      # (Build Notes, Code Quality, Review Plan, Review Report, Design, Verification, User Guide),
+      # By this point PrintMark has produced 8 validated documents
+      # (Build Notes, Code Quality, Review Plan, Review Report, Design, Verification, User Guide, Security Model),
       # providing strong OTS evidence for the tool before ReqStream runs. FileAssert
       # self-validation confirms the assertion tool itself is operational.
       # Downstream projects: Add any additional FileAssert self-validation steps here.
@@ -821,7 +866,7 @@ jobs:
           --results artifacts/fileassert-self-validation.trx
 
       # === COMPILE REQUIREMENTS AND TRACE MATRIX ===
-      # This section generates the Requirements and Trace Matrix documents, the eighth and ninth of the nine
+      # This section generates the Requirements and Trace Matrix documents, the ninth and tenth of the ten
       # documents that PrintMark compiles. ReqStream self-validation runs here. The documents are produced in
       # two passes because the PrintMark evidence of these two collections can only exist after they are
       # compiled: pass 1 reports from all previously generated TRX evidence without enforcing, PrintMark compiles

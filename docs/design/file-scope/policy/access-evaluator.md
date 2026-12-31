@@ -78,7 +78,18 @@ allowed, because the name alone is acted on; in the contained modes a regular fi
 refused with `HardLinkRefused` unless `AllowHardLinks`; a folder, a special file, and the follow mode's hard link are
 allowed here (the operation refuses a folder itself, as `NotRegularFile`). One place decides the rules for every such
 operation, so `Move` (which calls it for its source and for an existing destination, rules G2 and G3) cannot decide
-them differently from `Delete`.
+them differently from `Delete`. `TreeDeleter` also calls it, for a top name that is a link (decision C18): a tree
+deletion at `Block` refuses a path that is itself a link as `Delete` does, with the same fault and message.
+
+**`RefusesLinkInTree`** and **`CheckLinkInTree(string input, string relative)`** (requirement
+`FileScope-Policy-AccessEvaluator-LinkInTree`, decision C18) - the rule of a tree deletion for a link that lies inside
+the tree, the counterpart of `CheckNameEntry` for a link that is not at the written name. `RefusesLinkInTree` is true in
+the block mode only, which never touches a link, so only that mode asks for the scan. `CheckLinkInTree` refuses with
+`LinkRefused` in the block mode (`PathDecision.RefuseLink(input, linkPath: null, hint)`: `LinkPath` is `null` because
+the link is not a component of the path the caller wrote, and the hint names the link by `relative`, its path below the
+top name, and says that the block mode never touches a link, not even to remove it, and that the within and follow modes
+remove it as a name) and allows in the within and follow modes. A null argument throws `ArgumentNullException`. The
+traversal is `TreeDeleter`'s; the decision is here so that one place states what `Block` does with a link.
 
 **`CheckRootEntry(ChildMetadata? entry, string input, bool holdsRoot)`** (requirement
 `FileScope-Policy-AccessEvaluator-RootEntry`, decision C16) - the single place of the owner rule that no operation of a
@@ -290,8 +301,9 @@ chain of folders a change creates, and for the target of a write through a link.
 when it deletes a name or moves one (both of its names), `CheckRootEntry` when it deletes, replaces, or moves an entry
 (`Delete`, `DeleteIf`, a replacing write, `Move`, and the cleanup; `TreeDeleter` calls it too), `CheckFolderCreation`
 when it creates a folder, and
-`CheckMoveEnds` when a move is otherwise decided. `TreeDeleter` calls `CheckSubtree` after `CheckRootEntry` and matches
-each entry against `Deny` again while it removes.
+`CheckMoveEnds` when a move is otherwise decided. `TreeDeleter` calls `CheckSubtree` after `CheckRootEntry`, then, at
+`Block`, `CheckNameEntry` for a top name that is a link and `CheckLinkInTree` for the first link in the tree, and
+matches each entry against `Deny` again while it removes.
 `ParentWalker` and `OutputWriter` reach entries
 through `PathWalker` and so through the same decisions, and so do `GlobEnumerator` and `TreeWalker`, which also call
 `CheckListing` and `CheckLink` for the folders and links they meet.

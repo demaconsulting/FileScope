@@ -4,7 +4,8 @@
 
 `TreeDeleter` (internal, `src/DemaConsulting.FileScope/Writing/TreeDeleter.cs`) deletes a file, a link, or a folder
 with everything below it, depth-first and relative to open folder handles, removing links as links and never entering
-one. `Directory.Delete(path, recursive: true)` follows junctions on some platforms and fails on others; entering each
+one (the block mode, which never touches a link, refuses a tree that holds one instead, decision C18).
+`Directory.Delete(path, recursive: true)` follows junctions on some platforms and fails on others; entering each
 folder by a no-follow open and removing each name beneath its parent keeps a link's target from ever being listed or
 touched.
 
@@ -16,6 +17,7 @@ touched.
 | `SharingRetries` | `const int` | 5, how often a removal that fails with a sharing violation on Windows is retried. |
 | `EmptyRounds` | `const int` | 8, how often a folder is listed again while entries keep appearing in it. |
 | `MaxDepth` | `const int` | 2000, the deepest folder level entered, so a pathological tree cannot exhaust the stack. |
+| `LinkScan` | private class | What the block mode's scan for a link could not look at; local to one scan. |
 
 The unit holds no other state and is thread-safe while the scope's root set is open.
 
@@ -39,12 +41,39 @@ The unit holds no other state and is thread-safe while the scope's root set is o
    `AccessEvaluator.CheckSubtree(folder, name, path)` matches the folder's own key below its deepest root and, when a
    pattern could still match below it, scans its subtree (`DenyRules.ScanSubtree`: bounded to 2000 levels and 1,000,000
    entries, a link checked by its name and never entered, failing closed with `Denied` for a folder on another mount or
-   one that cannot be read). A tree that holds a denied entry, or whose subtree cannot be proved free of one, is refused
-   with `Denied` up front and **nothing is deleted**; the call returns the key of the top folder. A top name that is a
-   file or a link is decided by the reach alone (the name check and the walk), and without deny patterns the step does
-   nothing.
-4. `DeleteName(folder, name, depth: 0, key)` on the verified parent; the result is the allowed decision (marked reduced
+   whose mount cannot be told, an entry of unknown kind that cannot be proved not to be a folder, or one that cannot be
+   read). A tree that holds a denied entry, or whose subtree cannot be proved free of one, is refused with `Denied` up
+   front and **nothing is deleted**; the call returns the key of the top folder. A top name that is a file or a link is
+   decided by the reach alone (the name check and the walk), and without deny patterns the step does nothing.
+4. **The link scan at `Block` (decision C18), before anything is removed** (requirements
+   `FileScope-Writing-TreeDeleter-LinkAtName` and `-LinkInTree`): the block mode never touches a link. A top name that
+   is a link is decided by `AccessEvaluator.CheckNameEntry` as `Delete` decides it (`LinkRefused` naming the written
+   path, the same message), and a top name that is a real folder is scanned for a link by `CheckLinks` when
+   `AccessEvaluator.RefusesLinkInTree` is true. A link found anywhere is `LinkRefused`
+   (`AccessEvaluator.CheckLinkInTree`) and **nothing is deleted**. The step comes after the deny scan, so a link is
+   never named in a tree that holds a denied entry. `Within` and `Follow` skip the step and remove a link as a name.
+5. `DeleteName(folder, name, depth: 0, key)` on the verified parent; the result is the allowed decision (marked reduced
    when reaching the folder was) or the refusal.
+
+**`CheckLinks(folder, name, input)`** opens the top folder with `OpenChild(ReadFolder)`, which never follows a link (a
+name that is no longer a real folder is `Changed`, a denied open throws `UnauthorizedAccessException`), and looks for a
+link with `FindLink`, then closes every handle. When a link was found its refusal is returned; otherwise, a folder the
+scan could not enter is refused with the fault the removal would give (`MountCrossing` or `Changed`), and a folder that
+could not be read throws `UnauthorizedAccessException` naming the path as written; with nothing of that either the tree
+holds no link and the result is allowed. A link is reported first, whatever the order in which the file system lists
+entries, so the answer is deterministic.
+
+**`FindLink(parent, folder, relative, input, depth, scan)`** refuses nothing by itself and enters nothing it should not:
+a folder deeper than `MaxDepth`, on another mounted file system than its parent, or whose mount or its parent's cannot
+be told (`CrossesMount`, which fails closed) is recorded in the scan state and skipped; a folder that cannot be listed
+(`ListNames` throws `UnauthorizedAccessException`) is recorded as unreadable and skipped. Each listed entry that is a
+link (`EntryKind.Link`: a symbolic link to a file or a folder, a junction, or a dangling link) returns
+`CheckLinkInTree(input, relative path)` at once; each entry that is a folder, or is listed as another kind (a folder
+whose metadata the file system denied is listed so, and an unknown kind is not taken for a safe one), is opened without
+following a link (`OpenChild(ReadFolder)`) and searched through that handle, one level of recursion per folder, bounded
+by `MaxDepth` like the removal; an open that reports a link is a link, one that is denied is unreadable, and one that
+reports a missing name or a name that is not a folder (a file, a pipe, a socket, or a device, proved by the open) is
+skipped. A link's target is never listed, entered, or touched.
 
 **`DeleteName(folder, name, depth, key)`** opens the name with `OpenChild(ReadFolder)`, which never follows a link:
 `NotFound` is the refusal `NotFound`; `AccessDenied` throws `UnauthorizedAccessException`; `Opened` (a real folder)
@@ -54,7 +83,8 @@ other result (a file, a link, or another kind of entry) goes straight to removal
 
 **`Empty(parent, folder, input, depth, key)`** refuses a folder deeper than `MaxDepth` with `Changed` and a folder that
 is on another mounted file system than its parent with `MountCrossing` (both mount identifiers are read, where the
-platform reports them, and compared). Otherwise it lists the folder with `ListNames`. **Before an entry is removed** its
+platform reports them, and compared; a mount that cannot be told is not proved to be the same one, so it fails closed
+as `MountCrossing` too). Otherwise it lists the folder with `ListNames`. **Before an entry is removed** its
 key (the folder's key plus the entry's name in Unicode form C) is matched against the deny patterns again
 (`DenyRules.IsEntryDenied`, no system call; requirement `FileScope-Writing-TreeDeleter-DenyRemoval`), so a denied entry
 that appeared after the scan is never removed and the deletion stops with `Denied` (only that race can leave a partial
@@ -78,16 +108,19 @@ entries inside the tree are touched, because nothing is followed.
 Decisions are returned. `NotFound` is returned for a missing target or a missing folder on the way, `NotRegularFile` for
 a root or a folder that holds one and `Denied` for the file of a file root (before anything is removed, decision C16)
 and for a path that a deny pattern matches or a subtree that holds a denied entry or cannot be proved free of one
-(before anything is removed, decision C17; a denied entry that appears during the removal stops it), `MountCrossing` for
-a folder on another mounted file system (entries before it may already be removed), and `Changed` for a tree that keeps
-changing or is deeper than the limit. An `AccessDenied` from the primitives throws `UnauthorizedAccessException`; other
-operating-system errors (`IOException`) propagate, and the tree is then partly deleted. The entries already removed stay
-removed after any refusal or error.
+(before anything is removed, decision C17; a denied entry that appears during the removal stops it), `LinkRefused` at
+`Block` for a path that is itself a link and for a tree that holds a link at any depth (before anything is removed,
+decision C18), `MountCrossing` for a folder on another mounted file system (at `Block` before anything is removed, by
+the link scan; otherwise entries before it may already be removed), and `Changed` for a tree that keeps changing or is
+deeper than the limit. An `AccessDenied` from the primitives throws `UnauthorizedAccessException` (at `Block` also for a
+folder the link scan cannot read, before anything is removed); other operating-system errors (`IOException`) propagate,
+and the tree is then partly deleted. The entries already removed stay removed after any refusal or error.
 
 #### Dependencies
 
 - **Writing** - `ParentWalker` (and through it the `PathWalker`, `AccessEvaluator`, and `RootSet` of the scope, whose
-  primitives it uses; the `AccessEvaluator` decides the root rule and the deny patterns: `CheckSubtree`, and `Deny` for
+  primitives it uses; the `AccessEvaluator` decides the root rule, the deny patterns, and the block mode's rule for a
+  link: `CheckRootEntry`, `CheckSubtree`, `CheckNameEntry`, `RefusesLinkInTree`, `CheckLinkInTree`, and `Deny` for
   the per-entry re-check).
 - **Paths** - `PathDecision`, `PathFault`.
 - **Primitives** - `OpenChild`, `ListNames`, `StatChild`, `DeleteTreeEntry`, `GetMountId`, `Capabilities`

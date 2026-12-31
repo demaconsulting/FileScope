@@ -73,6 +73,10 @@ file):
 | 2. I have links but stay under my roots | Removed, not its target | Refused unless `AllowHardLinks` |
 | 3. Trust nothing (default) | Refused (`Block` never touches one) | Refused unless `AllowHardLinks` |
 
+`DeleteTree` follows the same rule for a link anywhere inside the tree, at any depth, and for a path that is itself a
+link: at levels 1 and 2 the link is removed as a name and its target is never entered or touched, and at level 3 the
+deletion is refused with `LinkRefused` before anything is removed, so the whole tree is left as it was.
+
 `CreateFolder` at a name that is a link follows the level as a write does:
 
 | Level | `CreateFolder` at a name that is a link |
@@ -164,7 +168,8 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   and `DeleteTree` never follow a link
 - 🗂️ **Empty-Folder Deletion**: `DeleteEmptyFolder` removes a folder only if it is empty and not a link
 - 🚫 **Delete Never Touches a Link at Level 3**: `Delete` removes a link as the link at levels 1 and 2 and refuses it at
-  level 3
+  level 3; `DeleteTree` removes a link inside the tree as the link at levels 1 and 2 and at level 3 refuses a tree that
+  contains one, before anything is removed
 - 🔏 **Delete If Unchanged**: `DeleteIf` lets you inspect the opened file and deletes that same file only if you
   accept it
 - 🧽 **Crash Cleanup**: temporary files are named by a stable pattern (`Scope.IsTemporaryName`), and
@@ -303,6 +308,7 @@ The [User Guide][link-guide] covers everything else:
 - [Platform notes: Windows, Linux, and macOS][link-guide-platform]
 - [Advertised features with stable identifiers][link-guide-features]
 - [Release status and the path to a stable version][link-guide-stability]
+- [The security model: the three levels, the staircase heatmap, and how it is kept true][link-security-model]
 
 ## Documentation
 
@@ -310,6 +316,7 @@ Generated documentation includes:
 
 - **Build Notes**: Release information and changes
 - **User Guide**: Comprehensive usage documentation
+- **Security Model**: The three levels, the staircase heatmap, and how the model is kept true
 - **Code Quality Report**: CodeQL and SonarCloud analysis results
 - **Requirements**: Functional and non-functional requirements
 - **Requirements Justifications**: Detailed requirement rationale
@@ -360,3 +367,4 @@ By contributing to this project, you agree that your contributions will be licen
 [link-guide-platform]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/platform-notes.md
 [link-guide-features]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/features.md
 [link-guide-stability]: https://github.com/demaconsulting/FileScope/blob/main/docs/user_guide/stability.md
+[link-security-model]: https://github.com/demaconsulting/FileScope/blob/main/docs/security_model/introduction.md

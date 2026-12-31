@@ -294,7 +294,9 @@ then scanned for denied entries (`AccessEvaluator.CheckSubtree`, bounded, failin
 the first removal: a tree that holds a denied entry, or whose subtree cannot be proved free of one, is refused with
 `Denied` and nothing is deleted. While removing, each entry is matched against the patterns again before it is removed,
 so a denied entry that appeared after the scan is never deleted (the deletion stops with `Denied`; only that race can
-leave a partial deletion).
+leave a partial deletion). At `Block`, which never touches a link, the tree is also scanned for a link before the first
+removal (decision C18, after the deny scan): a path that is itself a link, and a folder that holds a link at any depth,
+are refused with `LinkRefused` and nothing is deleted; `Within` and `Follow` remove the link as a name.
 
 #### ScratchDirectory
 

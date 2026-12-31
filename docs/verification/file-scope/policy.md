@@ -188,6 +188,10 @@ Each requirement is followed by the test that verifies it.
   with `HardLinkRefused` in both contained modes unless hard links are allowed (and deleted at Follow), a folder is
   `NotRegularFile` and a missing name `NotFound`, and the outside file keeps its content. The same rules decide the
   names of a move (see *Move* below).
+- **FileScope-Policy-TreeLinkRule** - `PolicySubsystem_TreeLinkRule_LinkInTree_DecidedPerMode` (decision C18; needs no
+  privilege): through the evaluator, the walker, and the tree deleter together, only the block mode asks for the scan, a
+  tree that holds a folder link is refused with `LinkRefused` there (the message names the link below the top folder)
+  with every file kept, and the within and follow modes delete the tree, removing the link as a name.
 - **FileScope-Policy-CreateFolder** - `PolicySubsystem_CreateFolder_LinkModesRootAndReadOnly_Decided` (issue 56; needs
   no privilege): through the evaluator, the walker, and the writer together, a link to a folder at the name is
   `LinkRefused` at Block and a folder that exists at Within when it leads under the root, a link to the outside is

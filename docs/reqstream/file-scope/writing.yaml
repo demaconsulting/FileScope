@@ -363,8 +363,9 @@ sections:
           - id: FileScope-Writing-TreeDeletion
             title: >-
               The Writing subsystem shall delete a file, a link, or a folder tree relative to its verified folder,
-              entering folders without following links and removing a link inside the tree as the link, so that the
-              target of a link is never listed or touched, and in the contained modes refuse with the Denied fault,
+              entering folders without following links and, where the link mode allows a link to be touched, removing a
+              link inside the tree as the link, so that the target of a link is never listed or touched, and in the
+              contained modes refuse with the Denied fault,
               before it deletes anything, a tree that a deny pattern matches or that holds a denied entry, and never
               remove a denied entry that appeared after that decision.
             justification: |
@@ -372,7 +373,7 @@ sections:
               and agent hosts remove workspaces, and a recursive delete that follows a link removes content the user never
               granted. A delete that met a denied entry part way would already have removed what lies above and beside
               it, so the subtree is decided up front, and each entry is matched again as it is removed (FileScope issue 58,
-              decision C17).
+              decision C17). The block level refuses a link instead of removing it (FileScope-Writing-TreeDeletionLinkInTree).
             children:
               - FileScope-Writing-TreeDeleter-DeleteTree
               - FileScope-Writing-TreeDeleter-Links
@@ -382,6 +383,44 @@ sections:
             tests:
               - WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe
               - WritingSubsystem_DenyPatterns_EveryChangeRefusedBeforeAnyEffect
+
+          - id: FileScope-Writing-TreeDeletionLinkInTree
+            title: >-
+              At the block level the Writing subsystem shall refuse with the LinkRefused fault a tree deletion of a folder
+              that holds a symbolic link or junction at any depth, before it removes anything.
+            justification: |
+              Decomposes FileScope-System-DeleteTreeLinkInTree (decision C18, threat model R35). The scan is the tree
+              deleter's, over the same verified folder handles as the removal, so a link is found by its own name and a
+              refusal leaves the tree and every target as they were.
+            children:
+              - FileScope-Writing-TreeDeleter-LinkInTree
+            tests:
+              - WritingSubsystem_TreeDeletionAtBlock_LinkInTreeOrAtName_RefusedBeforeAnyEffect
+
+          - id: FileScope-Writing-TreeDeletionLinkAtName
+            title: >-
+              At the block level the Writing subsystem shall refuse with the LinkRefused fault a tree deletion of a path
+              that is itself a symbolic link or junction, as a deletion of that link is refused.
+            justification: |
+              Decomposes FileScope-System-DeleteTreeLinkAtName (decision C18). The name is decided by the one shared name
+              rule, so the two operations cannot answer differently for the same link.
+            children:
+              - FileScope-Writing-TreeDeleter-LinkAtName
+            tests:
+              - WritingSubsystem_TreeDeletionAtBlock_LinkInTreeOrAtName_RefusedBeforeAnyEffect
+
+          - id: FileScope-Writing-TreeDeletionLinkScanFailClosed
+            title: >-
+              At the block level the Writing subsystem shall, before it removes anything, fail closed for a folder tree that
+              holds a folder it cannot look into, unless it finds a link elsewhere in the tree, which it reports with the
+              LinkRefused fault.
+            justification: |
+              Decomposes FileScope-System-DeleteTreeLinkScanFailClosed (decision C18, threat model R35). A tree that was
+              not looked at completely cannot be proved free of a link, so nothing is removed.
+            children:
+              - FileScope-Writing-TreeDeleter-LinkScanFailClosed
+            tests:
+              - FileScope_DeleteTree_LinkInTree_BlockFaultOrderAndUnreadableFolderFailsClosed
 
           - id: FileScope-Writing-RootsNeverChanged
             title: >-

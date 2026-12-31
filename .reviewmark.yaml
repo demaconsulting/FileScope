@@ -14,6 +14,8 @@ needs-review:
   - "docs/verification/**/*.md"  # Verification documentation files
   - "docs/user_guide/**/*.md"    # User guide documentation
   - "docs/sysml2/**/*.sysml"     # SysML2 architecture model
+  - "docs/security_model/security-matrix.yaml"  # Security matrix: the tested specification of the three levels
+  - "docs/security_model/**/*.md"  # Security Model document
   - "src/**/buildTransitive/**"  # Package assets shipped to adopters (opt-in banned-API list)
   - "!**/obj/**"                  # Exclude build output
   - "!**/bin/**"                  # Exclude build output
@@ -84,6 +86,8 @@ reviews:
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.FileAccessOptions.cs"  # integration tests (file-access options)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.DenyPatterns.cs"  # integration tests (deny patterns)
       - "test/DemaConsulting.FileScope.Tests/FileScopeTests.InvalidNames.cs"  # integration tests (names with no normalized form)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.SecurityMatrix.cs"  # integration tests (security matrix, every cell)
+      - "test/DemaConsulting.FileScope.Tests/FileScopeTests.SecurityMatrixChecks.cs"  # integration tests (matrix check and heatmap generator)
   # FileScope-Design Review (one per system)
   - id: FileScope-Design
     title: Review that FileScope Design is Consistent and Complete
@@ -734,7 +738,21 @@ reviews:
       - "docs/design/introduction.md"
       - "docs/verification/file-scope/policy.md"
     paths:
-      - "test/DemaConsulting.FileScope.Tests/Support/*.cs"  # temporary trees, link factory, seams, race harness
+      - "test/DemaConsulting.FileScope.Tests/Support/*.cs"  # temporary trees, link factory, seams, race harness, matrix executor
+
+  # FileScope-SecurityModel Review (the security matrix, the tool that checks it and draws its heatmaps, and the
+  # Security Model document that explains it)
+  - id: FileScope-SecurityModel
+    title: Review that the FileScope Security Model Document, Matrix and Tool are Correct
+    context:
+      - "docs/design/introduction.md"
+      - "docs/design/threat-model.md"
+      - "docs/design/file-scope.md"
+      - "docs/user_guide/cli-contract.md"
+    paths:
+      - "docs/security_model/security-matrix.yaml"                  # the specification: scenarios by levels
+      - "docs/security_model/**/*.md"                               # the document: concepts, levels, heatmap, principles
+      - "tools/DemaConsulting.FileScope.SecurityMatrix/*.cs"        # loader, staircase checks, heatmap generator
 
   # OTS-ApiMark Review (one per OTS item)
   - id: OTS-ApiMark

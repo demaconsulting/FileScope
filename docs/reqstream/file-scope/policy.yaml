@@ -351,6 +351,20 @@ sections:
               - PolicySubsystem_NameRules_LinkAndHardLinkAtDeletedName_DecidedPerMode
               - PolicySubsystem_Move_NameRulesRootsAndReadOnly_DecidedTogether
 
+          - id: FileScope-Policy-TreeLinkRule
+            title: >-
+              The Policy subsystem shall decide, for a tree deletion, a link found inside the tree by the link mode:
+              refuse it at the block level with the LinkRefused fault, naming the link below the top folder, and allow it
+              at the within and follow levels, where the deletion removes it as a name.
+            justification: |
+              Decomposes FileScope-System-DeleteTreeLinkInTree (decision C18, extending rule G1 to a tree). One place states
+              what the block level does with a link inside a tree, as one place states it for a link at a name
+              (FileScope-Policy-NameRules), so the two cannot drift.
+            children:
+              - FileScope-Policy-AccessEvaluator-LinkInTree
+            tests:
+              - PolicySubsystem_TreeLinkRule_LinkInTree_DecidedPerMode
+
           - id: FileScope-Policy-CreateFolder
             title: >-
               The Policy subsystem shall create a folder through the scope: refuse a read-only scope and a file root with

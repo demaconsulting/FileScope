@@ -380,9 +380,15 @@ release.** They apply to the contained levels only (`follow` is unchanged, excep
 **Deleting a link at `block` is refused** (`LinkRefused`; `block` never touches a link), which reverses what 0.1.0 to
 0.3.0 did (`Delete` removed the link itself at every level); `within` and `follow` still remove the link and never its
 target. **Deleting or moving a hard-linked name is refused** (`HardLinkRefused`) unless the scope sets
-`AllowHardLinks`, and then only that name is removed or moved and the other names keep the file. `DeleteTree` and
-`DeleteEmptyFolder` are not changed by these rules: `DeleteTree` still removes a link inside the tree, or a path that is
-itself a link, as a link at every level (the one thing added to it is the refusal of a root, below).
+`AllowHardLinks`, and then only that name is removed or moved and the other names keep the file. `DeleteEmptyFolder` is
+not changed by these rules, and `DeleteTree` follows the same rule for a tree (decision C18, below).
+
+**`DeleteTree` at `block` refuses a tree that contains a link** (decision C18, `LinkRefused`; `block` never touches a
+link). A folder that holds a symbolic link or junction anywhere below it, at any depth, and a path that is itself a
+link, are refused **before anything is removed**: the whole tree and every link target stay as they were, and the
+message names the first link found. `within` and `follow` remove such a link as a name and never enter it or touch its
+target, as before. To delete a tree that holds a link through a `block` scope, remove the link by other means first or
+use a scope at `within` or `follow`. A tree with no link is deleted at every level.
 
 **Roots are never changed** (decision C16). No operation of a scope deletes, replaces, or moves a root, the file of a
 file root, or a folder that holds a root, and the decision is made by file identity, never by path text, before anything
@@ -545,12 +551,13 @@ fault, and a contained scope refuses a hard-linked file unless `AllowHardLinks` 
 ## Temporary Folders and Tree Deletion
 
 `ScratchDirectory` creates a unique, owner-only folder under the system temporary folder and removes it, without
-following links, when it is disposed. `Scope.DeleteTree` removes a folder tree and never follows a link: a symbolic
-link or junction inside the tree is removed as a link, and its target is untouched. `Delete` still removes only one
-file or link and refuses a folder, and `DeleteEmptyFolder` removes a folder only when it is empty and not a link,
-decided by the operating system on the folder itself, so entries added by another process are never removed with it.
-In a test, `ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create fixtures
-below the folder and return the full path (see *Testing Code That Uses FileScope*).
+following links, when it is disposed. `Scope.DeleteTree` removes a folder tree and never follows a link: at `follow` and
+`within` a symbolic link or junction inside the tree is removed as a link, and its target is untouched; at `block` a
+tree that contains a link is refused with `LinkRefused` and nothing is deleted. `Delete` still removes only one file or
+link and refuses a folder, and `DeleteEmptyFolder` removes a folder only when it is empty and not a link, decided by the
+operating system on the folder itself, so entries added by another process are never removed with it. In a test,
+`ScratchDirectory.Write`, `WriteText`, and `CreateFolder` create fixtures below the folder and return the full path (see
+*Testing Code That Uses FileScope*).
 
 ## Conditional Deletion
 
