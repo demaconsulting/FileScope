@@ -364,17 +364,17 @@ public class DenyRulesTests
         var rules = DenyRules.Create(["**/.git"], PathRules.Current);
 
         // Act: the mount of the folder below the top is unknown, then the mount of the top (the parent of inner is the top)
-        var results = new List<(PathDecision Decision, bool Leaked)>();
-        foreach (var unknown in new[] { tree.R("top/inner"), tree.R("top") })
-        {
-            var primitives = new FaultInjectingPrimitives(platform)
+        var results = new[] { tree.R("top/inner"), tree.R("top") }
+            .Select(unknown => new FaultInjectingPrimitives(platform)
             {
                 MapMountId = (real, mount) => string.Equals(real, unknown, StringComparison.OrdinalIgnoreCase) ? null : mount,
-            };
-            using var folder = primitives.OpenRoot(tree.Root);
-            results.Add((rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top"), primitives.Leaked(folder).Any()));
-        }
-
+            })
+            .Select(primitives =>
+            {
+                using var folder = primitives.OpenRoot(tree.Root);
+                return (Decision: rules.ScanSubtree(primitives, folder, "top", ["top"], null, "top"), Leaked: primitives.Leaked(folder).Any());
+            })
+            .ToList();
         using var knownFolder = platform.OpenRoot(tree.Root);
         var known = rules.ScanSubtree(platform, knownFolder, "top", ["top"], null, "top");
 
