@@ -70,9 +70,11 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   one row per situation and one column per level, ordered so that the shape shows that a stricter level never allows
   what a looser level refuses. The picture is generated from `docs/security_model/security-matrix.yaml`, whose every
   cell the system tests run against the real library, and a lint step (`lint.ps1`, check `security-matrix`) and a test
-  on the observed decisions check the staircase. The test executor reads the effect of a move, of a write at a link, and
-  of a listing from the tree itself (the source gone, the destination with the type and content of the source, a moved
-  link with the same target, the target of a link changed and the link kept, the names and kinds of the listed folder),
+  on the observed decisions check the staircase. The test executor reads the effect of a move, of a write at a link, of
+  a deletion, and of a listing from the tree itself (the source gone, the destination with the type and content of the
+  source, a moved
+  link with the same target, the target of a link changed and the link kept, a deleted link gone and its target kept,
+  the names and kinds of the listed folder),
   so a tree that did not change is never an effect, and the matrix has five `list` rows. The document is built and
   validated by the documentation build like the User Guide, and is linked from the README.
 

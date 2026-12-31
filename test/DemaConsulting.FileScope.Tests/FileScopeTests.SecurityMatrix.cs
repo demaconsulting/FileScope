@@ -37,8 +37,10 @@ public partial class FileScopeTests
         AssertMatrixCells(SecurityMatrixRun.EnvironmentCells);
 
     /// <summary>
-    ///     Validates the cells that are Windows name rules (a trailing dot or space, an alternate stream, a written 8.3
-    ///     alias, the extended-length prefix): the library gives the recorded decision. Skipped elsewhere.
+    ///     Validates the cells that are Windows name rules (the extended-length prefix spelling of a root-relative or
+    ///     outside path; the other Windows name rules, a trailing dot or space, an alternate stream, a written 8.3 alias,
+    ///     are covered by unit and system tests, not by matrix rows): the library gives the recorded decision. Skipped
+    ///     elsewhere.
     /// </summary>
     [Fact]
     public void FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision() =>
@@ -298,6 +300,54 @@ public partial class FileScopeTests
 
         // Assert
         Assert.Equal("link-replaced", effect);
+    }
+
+    /// <summary>
+    ///     Validates that the effect of a deletion is read from the tree: a file or a tree is gone, a link is removed as a
+    ///     name (its description in the tree before is a link) and its target stays, and a tree that did not change is
+    ///     named unchanged, never an effect.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_DeleteThatDidWhatItSays_IsNamedByItsEffect()
+    {
+        // Act
+        var file = MatrixEffects.ClassifyDelete(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/s.txt"), "root/docs/s.txt");
+        var hardName = MatrixEffects.ClassifyDelete(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/hard.txt"), "root/docs/hard.txt");
+        var link = MatrixEffects.ClassifyDelete(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/lnk.txt"), "root/docs/lnk.txt");
+        var folderLink = MatrixEffects.ClassifyDelete(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/docs/folder-link"), "root/docs/folder-link");
+        var tree = MatrixEffects.ClassifyDelete(EffectsBefore(), EffectsApply(EffectsBefore(), "-root/dir", "-root/dir/inner.txt"), "root/dir");
+        var unchanged = MatrixEffects.ClassifyDelete(EffectsBefore(), EffectsBefore(), "root/docs/s.txt");
+
+        // Assert
+        Assert.Equal(
+            ["deleted", "deleted", "link-removed", "link-removed", "deleted", MatrixEffects.Unchanged],
+            [file, hardName, link, folderLink, tree, unchanged]);
+    }
+
+    /// <summary>
+    ///     Validates that a deletion that left a wrong tree is no effect: the target of a deleted link removed too, an
+    ///     unrelated entry removed, something added, and a tree that lost only part of a deleted tree.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrixEffects_DeleteThatLeftAWrongTree_IsNoEffect()
+    {
+        // Arrange
+        var targetToo = EffectsApply(EffectsBefore(), "-root/docs/lnk.txt", "-root/real.txt");
+        var unrelated = EffectsApply(EffectsBefore(), "-root/docs/s.txt", "-outside/f.txt");
+        var added = EffectsApply(EffectsBefore(), "-root/docs/s.txt", "root/docs/extra.txt=F:X");
+        var partial = EffectsApply(EffectsBefore(), "-root/dir");
+
+        // Act
+        var results = new[]
+        {
+            MatrixEffects.ClassifyDelete(EffectsBefore(), targetToo, "root/docs/lnk.txt"),
+            MatrixEffects.ClassifyDelete(EffectsBefore(), unrelated, "root/docs/s.txt"),
+            MatrixEffects.ClassifyDelete(EffectsBefore(), added, "root/docs/s.txt"),
+            MatrixEffects.ClassifyDelete(EffectsBefore(), partial, "root/dir"),
+        };
+
+        // Assert
+        Assert.All(results, r => Assert.StartsWith(MatrixEffects.WrongEffectPrefix, r, StringComparison.Ordinal));
     }
 
     /// <summary>

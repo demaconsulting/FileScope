@@ -204,6 +204,55 @@ internal static class MatrixEffects
     }
 
     /// <summary>
+    ///     Predicts the tree after a deletion: the entry at the key and everything under it are gone (a link is one entry,
+    ///     never followed, so the target of a link stays), and nothing else changes.
+    /// </summary>
+    /// <param name="before">The tree before.</param>
+    /// <param name="key">The key of the entry deleted.</param>
+    /// <returns>The tree the deletion must leave.</returns>
+    public static SortedDictionary<string, string> ExpectedAfterDelete(SortedDictionary<string, string> before, string key)
+    {
+        var expected = new SortedDictionary<string, string>(before, StringComparer.Ordinal);
+        foreach (var entry in before.Keys.Where(entry => IsAtOrUnder(entry, key)).ToList())
+        {
+            expected.Remove(entry);
+        }
+
+        return expected;
+    }
+
+    /// <summary>
+    ///     Reads the effect of an allowed deletion from the tree: the entry named and what is under it are gone, a link
+    ///     (its description in the tree before is <c>L:</c>) is removed as a name and its target is untouched, and every
+    ///     other entry is as it was; a tree that did not change is <see cref="Unchanged"/>, never an effect.
+    /// </summary>
+    /// <param name="before">The tree before.</param>
+    /// <param name="after">The tree after.</param>
+    /// <param name="key">The key of the entry deleted, in its real location.</param>
+    /// <returns>
+    ///     <c>deleted</c> or <c>link-removed</c>; <see cref="Unchanged"/> for a tree that did not change; otherwise
+    ///     <see cref="WrongEffectPrefix"/> and the first difference.
+    /// </returns>
+    public static string ClassifyDelete(
+        SortedDictionary<string, string> before,
+        SortedDictionary<string, string> after,
+        string key)
+    {
+        if (FirstDifference(before, after) is null)
+        {
+            return Unchanged;
+        }
+
+        var difference = FirstDifference(ExpectedAfterDelete(before, key), after);
+        if (difference is not null)
+        {
+            return WrongEffectPrefix + difference;
+        }
+
+        return before.TryGetValue(key, out var was) && IsLink(was) ? "link-removed" : "deleted";
+    }
+
+    /// <summary>
     ///     Reads the effect of an allowed listing: the names and the kinds listed are the entries of the folder the path
     ///     leads to, in ordinal order, with a link listed as a link (never followed) and a hard-linked file as a file.
     /// </summary>

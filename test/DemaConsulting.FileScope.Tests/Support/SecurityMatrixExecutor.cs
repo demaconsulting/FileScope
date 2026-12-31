@@ -315,7 +315,7 @@ internal static class SecurityMatrixExecutor
             case "create-new":
                 return added.Count > 0 ? "created" : "unchanged";
             case "delete" or "delete-tree" or "delete-empty" or "delete-if":
-                return ClassifyDelete(s, o, final, removed, NameWasLink(f, s, before));
+                return ClassifyDelete(f, s, o, before, after);
             case "move":
                 return MatrixEffects.ClassifyMove(before, after, f.FinalKey ?? f.KeyOf(s.Path!), f.KeyOf(s.To!), f.PlantedHardLinks);
             default:
@@ -373,38 +373,19 @@ internal static class SecurityMatrixExecutor
     /// <summary>
     ///     Reads the effect of an allowed deletion.
     /// </summary>
-    /// <param name="s">The scenario.</param>
-    /// <param name="o">What the call did.</param>
-    /// <param name="final">The entry at the final name.</param>
-    /// <param name="removed">The entries that disappeared.</param>
-    /// <param name="nameWasLink">True when a tree deletion was asked to delete a path that is itself a link.</param>
-    /// <returns>The effect identifier of the matrix.</returns>
-    private static string ClassifyDelete(ScenarioSpec s, Outcome o, string? final, List<string> removed, bool nameWasLink)
-    {
-        if (removed.Count == 0 || (s.Op == "delete-if" && !o.Deleted))
-        {
-            return "unchanged";
-        }
-
-        return Fixture.IsLink(final) || nameWasLink ? "link-removed" : "deleted";
-    }
-
-    /// <summary>
-    ///     Tells whether the path of a tree deletion named a link before the call (the link is then removed as a name).
-    /// </summary>
     /// <param name="f">The fixture.</param>
     /// <param name="s">The scenario.</param>
+    /// <param name="o">What the call did.</param>
     /// <param name="before">The tree before.</param>
-    /// <returns>True when the root-relative path of the scenario was a link.</returns>
-    private static bool NameWasLink(Fixture f, ScenarioSpec s, SortedDictionary<string, string> before)
+    /// <param name="after">The tree after.</param>
+    /// <returns>The effect identifier of the matrix, or the disagreement.</returns>
+    private static string ClassifyDelete(Fixture f, ScenarioSpec s, Outcome o, SortedDictionary<string, string> before, SortedDictionary<string, string> after)
     {
-        if (s.Op != "delete-tree" || s.Path is null || Path.IsPathRooted(s.Path))
-        {
-            return false;
-        }
-
-        var key = Path.GetRelativePath(f.Tree.Base, f.Tree.R(s.Path)).Replace('\\', '/');
-        return before.TryGetValue(key, out var description) && description.StartsWith("L:", StringComparison.Ordinal);
+        // Read from the tree itself: what the entry was (a link or not) comes from the tree before, never from the fixture
+        var effect = MatrixEffects.ClassifyDelete(before, after, f.FinalKey ?? f.KeyOf(s.Path!));
+        return s.Op == "delete-if" && !o.Deleted && effect != MatrixEffects.Unchanged
+            ? MatrixEffects.WrongEffectPrefix + "the call reported nothing deleted but the tree changed"
+            : effect;
     }
 
     /// <summary>

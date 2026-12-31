@@ -1951,19 +1951,20 @@ sections:
 
       - id: FileScope-System-SecurityMatrixEffectsRead
         title: >-
-          The test executor of the security matrix shall classify the effect of a move, of a write at a name, and of a
-          listing from the tree read back, and a tree that did not change shall never classify as an effect: after a
-          move the source is gone and the destination exists with the type and content of the source (a moved link is a
-          link with the same target), after a write at a link the target changed and the link is unchanged (a link that
-          was replaced left its target alone), a listing has the names and kinds of the real folder, and every
-          unrelated entry is as it was.
+          The test executor of the security matrix shall classify the effect of a move, of a write at a name, of a
+          deletion, and of a listing from the tree read back, and a tree that did not change shall never classify as an
+          effect: after a move the source is gone and the destination exists with the type and content of the source (a
+          moved link is a link with the same target), after a write at a link the target changed and the link is
+          unchanged (a link that was replaced left its target alone), after a deletion the name and what is under it are
+          gone, a link is removed as a name (the tree before shows it was a link) and its target is untouched, a listing
+          has the names and kinds of the real folder, and every unrelated entry is as it was.
         tags: [system, security]
         justification: |
           An effect derived from the descriptors of the fixture (the kind of entry it built) passes for an operation
           that did nothing, so the hue of a cell would be a claim again. The effect is predicted from the tree before
           the call and compared with the tree after it, and negative tests show that an unchanged tree, a copy instead
           of a move, a moved link with another target, a destination with other content, a write at the wrong entry,
-          and a changed unrelated entry are no effect.
+          a deletion that also removed the target of a link, and a changed unrelated entry are no effect.
         tests:
           - FileScope_SecurityMatrixEffects_UnchangedTree_FailsEveryMoveAndWriteClassification
           - FileScope_SecurityMatrixEffects_MoveThatDidWhatItSays_IsNamedByItsEffect
@@ -1971,6 +1972,8 @@ sections:
           - FileScope_SecurityMatrixEffects_WriteThatDidWhatItSays_IsNamedByItsEffect
           - FileScope_SecurityMatrixEffects_WriteThatLeftAWrongTree_IsNoEffect
           - FileScope_SecurityMatrixEffects_TargetUnchangedButLinkReplaced_NotWrittenAtTarget
+          - FileScope_SecurityMatrixEffects_DeleteThatDidWhatItSays_IsNamedByItsEffect
+          - FileScope_SecurityMatrixEffects_DeleteThatLeftAWrongTree_IsNoEffect
           - FileScope_SecurityMatrixEffects_ListingThatOmitsAnEntryOrFollowsALink_IsNoEffect
           - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
           - FileScope_SecurityMatrix_FileLinkCells_GiveTheRecordedDecision

@@ -335,7 +335,9 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   and no `PathFault` value is added).
   Behavior changes: nested roots are reached through their outer root under the link mode and never opened by their own
   path (issue 54; a link planted below an outer root is never opened or followed before the scope decides it; a scope
-  with more than one root refuses a root whose path cannot be traced), a write
+  with more than one root refuses a root whose path cannot be traced with `InvalidOption`; a nested root on another
+  mounted file system is refused with `MountCrossing`, a nested root is decided by every rule of a walk, and roots that
+  are each other's container are refused at the link of the second), a write
   follows the scope's link mode at its final name in `within` and `block` (issue 55), `Delete` decides a link and a
   hard-linked name (decision C14, rules G1 and G2), `DeleteTree` at `block` refuses a tree that holds a link (decision
   C18) and decides its top name as `Delete` does (a hard-linked file named at the top is refused unless
