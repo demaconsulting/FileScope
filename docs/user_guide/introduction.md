@@ -13,27 +13,24 @@ matches globs, applies the access policy, and reads and writes the file system t
 layer](architecture.svg)
 
 > **Status: stable.** The public API is frozen in the shipped baseline, which the first stable release, 0.1.0
-> (2026-12-15), started; every later release adds to it (the 0.2.0 additions, and the resource resolver of 0.2.1, are in
-> it), and the Changelog lists what each release, and the unreleased one, contains. A package that depends on FileScope
-> can ship
-> stable versions (see *Release Status and the Path to a Stable Version*). This guide describes the behavior and API
-> decided on 2026-12-04.
-> The path API (`FsPath`, `PathIdentity`, `FileId`, `PortableName`, and the error types `PathFault`, `PathException`,
+> (2026-12-15), started; a release adds to it only when it introduces public members (the 0.2.0 additions, and the
+> resource resolver of 0.2.1, are in it; the behavior-only 0.3.0 added none), and the Changelog lists what each release,
+> and the unreleased one, contains. A package that depends on FileScope can ship stable versions (see *Release Status
+> and the Path to a Stable Version*). This guide describes the behavior and API decided on 2026-12-04. The path API
+> (`FsPath`, `PathIdentity`, `FileId`, `PortableName`, and the error types `PathFault`, `PathException`,
 > `PathAccessException`, and `PathDecision`), the scope API (`Scope`, `ScopeOptions`, `LinkMode`, `Durability`, and the
 > results `ScopedFile`, `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, real
 > paths, file identity, writing (atomic and streaming), exclusive creation, and deletion (single entries, empty folders,
-> inspected files, stale temporary files, and trees),
-> `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob` with `GlobResult`,
-> `GlobMatch`, and `PathDiagnostic`), and the resource resolver (`IResourceResolver`, `Scope.TryOpen`,
-> `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of `ResourceResolverExtensions`), and the
-> command-line helper (`FileAccessCommandLine`, 0.4.0) are
-> available. The unreleased 0.4.0 (`Scope.CreateFolder`, `Scope.Move`, and the command-line helper) is not frozen
-> until it ships. **Planned and not available in the current API**:
-> in-place rewriting with change detection (`Scope.ReplaceInPlace`), `ConfigLocator`, and `VariableExpander`. Code
-> samples that use them are marked as planned and must not be relied on. Because `ReplaceInPlace` does not exist,
-> FileScope does not detect a file that changes between a tool's read and its write (see *Residual Risks* in the threat
-> model, R22). A root is the whole grant: FileScope does one thing, safe file access, and name-level policy such as
-> excluding `.git` belongs to the consumer.
+> inspected files, stale temporary files, and trees), `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`,
+> `GlobOptions`, and `Scope.Glob` with `GlobResult`, `GlobMatch`, and `PathDiagnostic`), and the resource resolver
+> (`IResourceResolver`, `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of
+> `ResourceResolverExtensions`), and the command-line helper (`FileAccessCommandLine`, 0.4.0) are available. The
+> unreleased 0.4.0 (`Scope.CreateFolder`, `Scope.Move`, and the command-line helper) is not frozen until it ships.
+> **Planned and not available in the current API**: in-place rewriting with change detection (`Scope.ReplaceInPlace`),
+> `ConfigLocator`, and `VariableExpander`. Code samples that use them are marked as planned and must not be relied on.
+> Because `ReplaceInPlace` does not exist, FileScope does not detect a file that changes between a tool's read and its
+> write (see *Residual Risks* in the threat model, R22). A root is the whole grant: FileScope does one thing, safe file
+> access, and name-level policy such as excluding `.git` belongs to the consumer.
 
 ## Purpose
 
