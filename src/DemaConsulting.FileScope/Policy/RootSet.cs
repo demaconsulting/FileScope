@@ -13,7 +13,10 @@ namespace DemaConsulting.FileScope;
 ///     itself, by file identity, captured when the root was opened. A root that lies inside another root of the scope, by the
 ///     identity of the folders its path passes, is opened from that root's held handle (under the link mode), because the
 ///     path to it runs through content that the contained
-///     modes do not trust. The root set only opens and classifies the roots:
+///     modes do not trust. A scope with more than one root refuses a root whose placement cannot be traced (its path
+///     crosses a link to a network, device, or volume target, an empty or looping link, or a folder that cannot be
+///     searched) with <see cref="PathFault.InvalidOption"/>, before any root is opened; a single root is opened as
+///     written. The root set only opens and classifies the roots:
 ///     the fail-closed decisions (primitives without race-safe operations, roots not on a known local file system) are
 ///     made by <see cref="Scope"/> when a scope is created, which is the only constructor of a root set outside the
 ///     tests, so a caller must apply them before relying on a contained root set. Immutable after creation and safe for
@@ -36,6 +39,14 @@ internal sealed class RootSet : IDisposable
     /// <summary>The fix of the refusal of roots whose placement does not settle.</summary>
     private const string UnstablePlacementHint =
         "the folders on the paths of the roots keep changing, so it cannot be told which root lies inside which; create the scope again once they are stable";
+
+    /// <summary>Builds the fix of the refusal of a root of a scope with more than one root whose placement cannot be traced.</summary>
+    /// <param name="number">The one-based position of the root in the list the host gave.</param>
+    /// <returns>The hint, which names the root by position (the exception carries the root as written).</returns>
+    private static string UntraceableRootHint(int number) =>
+        $"root {number} cannot be traced: its path crosses a link to a network, device, or volume target, an empty or " +
+        "looping link, or a folder that cannot be searched, and a scope with more than one root must know where every " +
+        "root lies before it opens any; name a path that can be traced, for example the real path of the root";
 
     /// <summary>The fix of the refusal of a root that is not the folder it was placed at.</summary>
     private const string RootChangedHint =
@@ -120,7 +131,9 @@ internal sealed class RootSet : IDisposable
     /// </summary>
     /// <remarks>
     ///     Each root is resolved against the base folder. Every root of a scope with two or more roots is first placed by
-    ///     a walk by names that follows no link (see <see cref="OpenRoots"/>). Only the outermost roots are then opened
+    ///     a walk by names that follows no link (see <see cref="OpenRoots"/>); when the path of any root cannot be traced
+    ///     that way, the scope is refused with <see cref="PathFault.InvalidOption"/> before any root is opened. Only the
+    ///     outermost roots are then opened
     ///     through the primitives by path (following links, because folders above and at a root the host names are
     ///     trusted) and replaced by the real path of the open handle. A root that lies inside another root of the scope
     ///     is not trusted that way: the path to it runs through content of the other root, so it is never opened by
@@ -157,7 +170,8 @@ internal sealed class RootSet : IDisposable
     ///     with <see cref="PathFault.NotFound"/> when a root does not exist or is neither a regular file nor a folder (a
     ///     device, pipe, or socket); with <see cref="PathFault.ShortName"/> when a file root is written with a short (8.3)
     ///     name on Windows or a nested root has a short name in its path; with <see cref="PathFault.InvalidOption"/>
-    ///     also when the path of a root cannot be walked name by name (more than one root); and with a form fault for a root that cannot be resolved. A root named inside a
+    ///     also, naming the root, when the scope has more than one root and the path of a root cannot be traced (it crosses a link to a
+    ///     network, device, or volume target, an empty or looping link, or a folder that cannot be searched); and with a form fault for a root that cannot be resolved. A root named inside a
     ///     file root does not exist and is <see cref="PathFault.NotFound"/>.
     /// </exception>
     /// <exception cref="PathAccessException">
@@ -256,7 +270,9 @@ internal sealed class RootSet : IDisposable
     ///         content of a root that is not placed yet: the roots are placed again as candidates are found, and only
     ///         when no root can be placed without it is the link of one root, the one whose link comes first on its
     ///         path, read and its target walked by names, as the host's own path. Only the file system tells; no
-    ///         text of a root is compared with another.
+    ///         text of a root is compared with another. A root whose path cannot be traced this way (a network, device,
+    ///         or volume target, an empty or looping link, a folder that cannot be searched) refuses the scope with
+    ///         <see cref="PathFault.InvalidOption"/> once the placement is stable, before any root is opened by path.
     ///     </para>
     ///     <para>
     ///         <b>Open.</b> Only the roots placed outermost are opened by path, exactly as the host wrote them: that is
@@ -267,8 +283,8 @@ internal sealed class RootSet : IDisposable
     ///         <b>Nest.</b> A root that lies inside another is never opened by path: it is reached by a walk from the
     ///         held handle of the root that contains it (see <see cref="OpenNestedRoot"/>), under the scope's link mode
     ///         and every other rule of a walk, where a link below an outer root is decided before it is followed. The
-    ///         walk also tells what the root is, a folder or a file. A scope with a single root has nothing to place and is
-    ///         opened as the host wrote it.
+    ///         walk also tells what the root is, a folder or a file. A scope with a single root has nothing to place and
+    ///         is opened as the host wrote it, whatever its path crosses.
     ///     </para>
     /// </remarks>
     /// <param name="primitives">The primitives.</param>
@@ -310,7 +326,7 @@ internal sealed class RootSet : IDisposable
             }
 
             held[index] = OpenRoot(primitives, baseDirectory, requested[index], roots[index], rules);
-            if (placed is not null && !placed[index].Unwalkable && (held[index]!.FolderIdentity != placed[index].End || held[index]!.IsFile != placed[index].IsFile))
+            if (placed is not null && (held[index]!.FolderIdentity != placed[index].End || held[index]!.IsFile != placed[index].IsFile))
             {
                 throw PathDecision.Refuse(PathFault.Changed, roots[index], RootChangedHint).ToException();
             }
@@ -384,19 +400,21 @@ internal sealed class RootSet : IDisposable
     ///     <para>
     ///         The walk of a root that is a file ends in the folder that holds it. A root that is missing is
     ///         refused as such (<see cref="PathFault.NotFound"/>). A path that cannot be walked by names (a link to a
-    ///         network, device, or volume target, a folder the process cannot search, a loop) is not refused: links above
-    ///         or at an outermost root are the host's own input, so such a root is an outermost root, opened as written,
-    ///         and it is never a container of another root (its identity is not known before it is opened); another root
-    ///         below an outer root and through such a link is stopped by that outer root's walk before the link.
-    ///         While the walk of a root cannot end, other roots are placed first, and the root is walked again whenever
-    ///         the containers change.
+    ///         network, device, or volume target, an empty or looping link, a folder the process cannot search) cannot be
+    ///         traced, and its identity is not known without opening it by path, which no root may be before every root
+    ///         is placed. The scope is then refused with <see cref="PathFault.InvalidOption"/>, naming the first such
+    ///         root as the host wrote it, once the placement is stable: while the walk of a root cannot end, other roots
+    ///         are placed first, and the root is walked again whenever the containers change, because a container found
+    ///         later can stop the walk before the part that cannot be walked. A link above or at an outer root that can
+    ///         be traced is the host's own input and keeps working. Nothing is opened by path before this decision, so
+    ///         no path below an outer root is ever attempted for such a root.
     ///     </para>
     /// </remarks>
     /// <param name="primitives">The primitives.</param>
     /// <param name="requested">Each root as given, resolved against the base.</param>
     /// <param name="roots">The roots as given.</param>
     /// <returns>Where each root lies, by index: nested in a container, or outermost with the folder it ends in.</returns>
-    /// <exception cref="PathException">Thrown when a root is missing or cannot be placed.</exception>
+    /// <exception cref="PathException">Thrown when a root is missing, cannot be traced, or cannot be placed.</exception>
     private static Landing[] Place(IFileSystemPrimitives primitives, IReadOnlyList<ResolvedPath> requested, IReadOnlyList<string> roots)
     {
         var count = roots.Count;
@@ -412,9 +430,8 @@ internal sealed class RootSet : IDisposable
             for (var index = 0; index < count; index++)
             {
                 // A path that cannot be walked by names (a link to a network, device, or volume target, a folder the process
-                // cannot search, a loop) is the host's own path above any root it could be inside of, or it would have
-                // stopped in a known container first: it is an outermost root, opened as the host wrote it. It cannot be a
-                // container, because its identity is not known without opening it (residual R27)
+                // cannot search, a loop) is marked here and is not decided yet: a later pass may know a container that the
+                // walk stops in before the part it cannot walk. It is refused below, once the placement is stable
                 var landing = Trace(
                     primitives,
                     requested[index],
@@ -443,6 +460,15 @@ internal sealed class RootSet : IDisposable
             var blocked = Enumerable.Range(0, count).Where(index => landings[index].BlockedAt is not null).ToList();
             if (blocked.Count == 0)
             {
+                // The placement is stable. A scope with more than one root must know where every root lies before it
+                // opens any of them by path, so a root that cannot be traced is refused, naming that root as given:
+                // nothing has been opened by path yet, and nothing below an outer root ever is for such a root
+                var untraced = Array.FindIndex(landings, landing => landing.Unwalkable);
+                if (untraced >= 0)
+                {
+                    throw new PathException(PathFault.InvalidOption, roots[untraced], UntraceableRootHint(untraced + 1));
+                }
+
                 return landings;
             }
 
@@ -720,7 +746,8 @@ internal sealed class RootSet : IDisposable
     ///     <paramref name="Holder"/>, which is not inside any root.
     /// </param>
     /// <param name="Unwalkable">
-    ///     True when the path of the root cannot be walked by names, so the root is an outermost root, opened as written.
+    ///     True when the path of the root cannot be walked by names, so it cannot be traced: the placement refuses the
+    ///     scope once it is stable (a scope with a single root is not placed at all).
     /// </param>
     private sealed record Landing(
         FileIdentity? Container,

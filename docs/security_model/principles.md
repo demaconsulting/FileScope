@@ -15,10 +15,10 @@ and real path** instead:
 - **Creating, writing, deleting, and moving** walk the folders one at a time from a root, holding each folder open, and
   then act on the final name relative to the held folder. A folder replaced by a link during the walk is detected.
 - **Which root is inside which** is decided by walking the path of each root name by name and comparing file identities,
-  never by comparing the text of two roots. Naming a root authorizes opening it as written (a root that is a link to a
-  share contacts the share), but a root inside another root is never opened by its own path: it is reached by a walk
-  from the held handle of its outer root, so a link planted below the outer root is decided by the link mode before
-  anything it names is opened.
+  never by comparing the text of two roots. Naming a root authorizes opening it as written (a single root that is a link
+  to a share contacts the share; with more than one root, a root whose path cannot be traced refuses the scope), but a
+  root inside another root is never opened by its own path: it is reached by a walk from the held handle of its outer
+  root, so a link planted below the outer root is decided by the link mode before anything it names is opened.
 - **Where an absolute link target lands** is decided the same way: the target is walked by names from its file-system
   root and lands under the open root whose folder it first stands in. A case variant, an alias, or a sibling folder
   whose name merely starts like a root's name changes nothing.

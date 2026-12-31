@@ -192,8 +192,10 @@ agent:
   tells whether a nested root is a file or a folder. Only when no root can be placed without it is the link of one root
   read and its target walked by names, so only the ancestors above an outer root, which the host wrote, stay trusted. A
   root whose own path cannot be walked by names (a link to a share, device, or volume target, an empty target, a loop,
-  or a folder the process cannot search) is not refused: it is an outermost root, opened as written, and it contains no
-  other root (threat model R27). No decision about nesting compares the text of two roots.
+  or a folder the process cannot search) cannot be placed, so a scope with more than one root is refused with
+  `InvalidOption` naming that root, before any root is opened, and the host names a path that can be traced; a single
+  root is opened as written, and a link above or at an outer root that can be traced keeps working (threat model R27).
+  No decision about nesting compares the text of two roots.
 - **Where a link target lands is decided by the file system, never by the spelling of the target:** an absolute target
   is walked name by name from its file-system root by the same walk, and lands under the open root whose folder it first
   stands in, by file identity, with the walk continued from that root's held handle; a case variant, a short name, an

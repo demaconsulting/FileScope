@@ -39,9 +39,11 @@ holds and the caller's assumption does not. They are grouped by what the caller 
 
 - **Granting a file as a file root and writing it through a folder root.** A change to the file of a file root is
   `Denied` by identity even when a folder root of the same scope also contains it. Drop the file root.
-- **Naming a root that is a link to a share.** Naming a root authorizes opening it as written, so a root that is a link
-  to a network share contacts the share, and the scope then refuses it with `NetworkRefused` unless it accepts reduced
-  guarantees. The contact has already happened. Write the real path, or the UNC form, if that is not wanted.
+- **Naming a root that is a link to a share.** Naming a root authorizes opening it as written, so a single root that is
+  a link to a network share contacts the share, and the scope then refuses it with `NetworkRefused` unless it accepts
+  reduced guarantees. The contact has already happened. Write the real path, or the UNC form, if that is not wanted. In
+  a scope with more than one root such a root cannot be placed and the scope is refused with `InvalidOption` before any
+  root is opened.
 - **Naming a nested root through a link.** `--allow-root docs --allow-root docs/shared` is refused when the scope is
   created if `docs/shared` is reached through a link that the level refuses. Name the real path of the folder that the
   link leads to as its own root, or name no nested root.

@@ -109,7 +109,8 @@ root lies inside another. `Scope.Create` opens a root that lies inside another t
 mode, outer first whatever the order, and decides which root is inside which by the identity of the folders a root's
 path passes, never by how the roots are spelled. A plain nested root therefore succeeds in both modes with no help
 from the helper. A root that lies inside another **through a link** is refused by that walk (`LinkRefused` at `Block`,
-`OutsideRoots` at `Within` when the link leaves every root, `MountCrossing`, or `InvalidOption`), with the advice to
+`OutsideRoots` at `Within` when the link leaves every root, `MountCrossing`, or `InvalidOption`, which is also the
+refusal of a root whose path cannot be traced), with the advice to
 "name the root by its real path". That advice is wrong for a default root that the user never named, and failing the run
 would turn a document in a folder behind a link into an error of the whole run. Skipping the folder only narrows what
 the run may read, and it is fail-closed: a file in the skipped folder is judged by the roots that remain when it is

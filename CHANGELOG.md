@@ -295,9 +295,8 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   each root is walked by names to tell which roots lie inside another**; a folder that the process may search but not
   read, such as mode 711 for another user, is passed with a search-only open on Linux and on macOS 13 and later. A root
   whose path cannot be walked by names (a link on or above it to a network, device, or volume target, an empty target or
-  a loop, or a folder the process cannot search, such as a search-only folder on macOS before 13) is **not refused**: it
-  is the host's own path, so it is opened as written, like any outermost root, and it is never a container of another
-  root (see the next but one bullet); a
+  a loop, or a folder the process cannot search, such as a search-only folder on macOS before 13) **refuses a scope with
+  more than one root** with `InvalidOption`, naming that root (see the bullet on untraceable roots below); a
   scope with a single folder root is not walked and is unchanged.
 - **A nested root on another mounted file system is refused with `MountCrossing`.** A folder that is itself a root used
   to be allowed to be on another mount than the folder that contains it; a nested root is no longer such an exception
@@ -309,8 +308,7 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   is used).
 - **Roots that are each other's container are refused at the link of the second:** the one given first is the host's own
   path and the other is refused with `LinkRefused` at `Block` or `OutsideRoots` at `Within`; name each root by its real
-  path. A root whose path cannot be walked by names is not refused (see above): it is opened as written, as 0.3.0 did,
-  and it is not a container of another root. A root named inside a
+  path. A root whose path cannot be traced refuses a scope with more than one root (see above). A root named inside a
   file root does not exist and is refused with `NotFound`. A root that changes while the scope is being created is
   refused with `Changed`.
 - **An absolute link target lands under a root by file identity, not by text (follow-up to issue 54).** In 0.3.0, at
@@ -364,8 +362,9 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   names up in these folders, reads links in them, and reads their identity, so when reading is denied it now opens them
   for search only (`O_PATH` on Linux, `O_SEARCH` on macOS 13 and later) and passes. The handle is used only for those
   steps, never to list or read, and no identity, mount, or link rule changes. **macOS before 13 has no search-only open:
-  a root below such a folder is not refused but opened as written, and it cannot contain another root** (an absolute
-  link target through the folder still lands nowhere and is refused with `OutsideRoots`); Windows is unaffected.
+  a root below such a folder is untraceable, and a scope with more than one root is refused with `InvalidOption`** (an
+  absolute link target through the folder still lands nowhere and is refused with `OutsideRoots`); Windows is
+  unaffected.
 - **A write follows the scope's link mode at the final name (issue 55, decision C13).** A write (`WriteFile`,
   `WriteAllText`, `Write`, `OpenWriteAtomic`, and `CreateOrReplace`) at a name that is a symbolic link or junction used
   to replace the name at every level. In the contained modes:
@@ -437,26 +436,35 @@ excluding `.git` belongs to the consumer, for example AgentKit.
     final component) happened too. Now every root of a scope with more than one root is **placed** by a walk from the
     file-system root that follows no link (the identities of the folders it stands in are read from handles), only the
     **outermost roots are opened by path**, exactly as the host wrote them (a root that is itself a link, to a share for
-    instance, is trusted host input and followed, as before: naming a root authorizes opening it as written), and a
-    nested root is reached by a contained walk from the held handle of its outer root under the link mode, which also
-    tells whether it is a file or a folder: a link below an outer root is refused (`Block`, before it is read) or
-    followed only to a target under an open root (`Within`) before anything behind it is touched. A link on a root's
-    path that leads to a network, device, or volume target is never followed by the walk that places roots; such a root
-    (like one whose path cannot be walked by names for another reason) is the host's own input and is **not refused**:
-    it is an outermost root, opened as written, as in 0.3.0, and it is never a container of another root. **Behavior
-    changes (all fail closed, none public):** two roots that are each other's container no longer fail with
+    instance, is trusted host input and followed, as before: naming a root authorizes opening it as written, for a
+    single root; see the next bullet for a root that cannot be traced), and a nested root is reached by a contained walk
+    from the held handle of its outer root under the link mode, which also tells whether it is a file or a folder: a
+    link below an outer root is refused (`Block`, before it is read) or followed only to a target under an open root
+    (`Within`) before anything behind it is touched. A link on a root's path that leads to a network, device, or volume
+    target is never followed by the walk that places roots (see the next bullet for the refusal of such a root).
+    **Behavior changes (all fail closed, none public):** two roots that are each other's container no longer fail with
     `InvalidOption`: the one given first is the host's own path and the other is refused at its link (`LinkRefused` at
     `Block`, `OutsideRoots` at `Within`); and the walk by names now runs for every scope with more than one root, also
-    when the others are file roots or duplicates (a root whose path cannot be walked by names is opened as written in
-    those scopes too). The only `InvalidOption` left in placement is the safety bound when the folders on the paths of
-    the roots keep changing. **Residual (R27):** an outer root named only through an alias or link of the host's own,
-    with a planted link on another root's path that has fewer names before it than the alias, has that link's target
-    read and walked by names (never opened by path) before the outer root is known; on POSIX that walk could trigger an
-    automount on an intermediate component (not tested on a running automount setup, unverified); the strict walk also
-    opens plain folders below an outer root before it is known when that root is itself reached through a link. Also, a
-    root whose own path cannot be walked by names cannot be recognized as a container, so a second root inside it that
-    is reached through the same untraceable link above it is also opened as written, and a link planted between the two
-    is followed.
+    when the others are file roots or duplicates. The only `InvalidOption` left in placement, besides the refusal of an
+    untraceable root, is the safety bound when the folders on the paths of the roots keep changing. **Residual (R27):**
+    an outer root named only through an alias or link of the host's own, with a planted link on another root's path that
+    has fewer names before it than the alias, has that link's target read and walked by names (never opened by path)
+    before the outer root is known; on POSIX that walk could trigger an automount on an intermediate component (not
+    tested on a running automount setup, unverified); the strict walk also opens plain folders below an outer root
+    before it is known when that root is itself reached through a link.
+  - **A scope with more than one root refuses a root whose placement cannot be traced (threat model R27).** FileScope is
+    a security library and never relaxes policy: when any root of a scope with more than one root has a path that cannot
+    be walked name by name (it crosses a link to a network, device, or volume target, an empty or looping link, or a
+    folder that cannot be searched; on macOS before 13, a search-only folder), the scope is refused with
+    `PathException` `InvalidOption`, before any root is opened by path, and the message names that root as the host
+    wrote it and tells the host to name a path that can be traced. The root cannot be placed, so it cannot be told
+    whether another root lies inside it, and opening it by path could contact another machine or follow a link planted
+    below an outer root. **Behavior change (consumer impact):** `Scope.Create`, `Scope.Contained`, and the
+    `FileAccessCommandLine` helper with explicit roots throw where 0.3.0 opened every root as written, only for such a
+    scope. **The fix is to name a path that can be traced**, for example the real path of the root, or to use a single
+    root. A scope with a single root is not placed and is opened as written, and a link above or at an outer root that
+    can be traced keeps working (for example `/tmp` on macOS). The command-line helper skips an untraceable *default*
+    root (the folder of a source file) like any other nesting refusal.
   - **One canonical fault order (G7) for every operation.** The order of faults is now one text, in the design, the
     requirements, the verification, and the user guide: the gates, the walk, the final name, the rules of the name's
     entry (link, hard link, then the roots by identity), and the operation's own checks (including the link scan of

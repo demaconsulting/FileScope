@@ -129,6 +129,10 @@ Each requirement is followed by the tests that verify it.
 - `FileAccessCommandLine_CreateContentScope_SourceFolderReachedThroughLink_SkippedNotFailed` - a source folder behind a
   link the mode refuses is skipped in both modes, the folders before and after it are kept, and a file behind the link
   is refused when it is used (`LinkRefused` at block, `OutsideRoots` at within).
+- `FileAccessCommandLine_CreateContentScope_UntraceableSourceFolder_SkippedWhileExplicitRootRefused` - a source folder
+  whose path cannot be traced (a link whose target cannot be followed by names, with the primitives scripted) is
+  skipped in both modes like any other nesting refusal, while the same folder named as an explicit root next to
+  another root is refused with `InvalidOption` naming it.
 - `FileAccessCommandLine_CreateContentScope_NoSourceFiles_WorkingDirectoryOnly` - the working directory only.
 - `FileAccessCommandLine_CreateContentScope_InvalidSourceFile_Throws` - an empty or null entry and null arguments throw.
 - `FileAccessCommandLine_CreateContentScope_SourceFolderMissing_RefusedNotFound` - a source folder that does not exist

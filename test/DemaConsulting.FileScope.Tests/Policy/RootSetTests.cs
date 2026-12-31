@@ -1443,57 +1443,184 @@ public class RootSetTests
     }
 
     /// <summary>
-    ///     Validates that a root whose path cannot be walked name by name is not refused: links above or at an outermost
-    ///     root are the host's own input, so the root is an outermost root, opened as written. A folder on its way that
-    ///     cannot be searched, and a link on its way whose target cannot be followed by names (a network, device, or
-    ///     volume target, here an empty one), both give a held root, opened by path, and no handle is left open; a root
-    ///     that is missing is still NotFound.
+    ///     Validates the single-root exemption: a scope with one root has nothing to place, so a root whose path cannot be
+    ///     traced (a folder on its way that cannot be searched, or a link on its way whose target cannot be followed by
+    ///     names, here an empty one) is the host's own input and is opened by path as written, and no handle is left open.
     /// </summary>
-    [Fact]
-    public void RootSet_Open_RootPathThatCannotBeWalked_OutermostOpenedAsWritten()
+    /// <param name="mode">The link mode.</param>
+    /// <param name="way">How the path cannot be traced: <c>EmptyTarget</c> or <c>UnsearchableFolder</c>.</param>
+    [Theory]
+    [InlineData(LinkMode.Block, "EmptyTarget")]
+    [InlineData(LinkMode.Within, "EmptyTarget")]
+    [InlineData(LinkMode.Block, "UnsearchableFolder")]
+    [InlineData(LinkMode.Within, "UnsearchableFolder")]
+    public void RootSet_Open_SingleRootThroughUntraceablePath_OpenedAsWritten(LinkMode mode, string way)
     {
-        // Arrange: base/hop links to outside; roots 'root' and 'outside' (the first) and 'root' and 'hop' (the second)
+        // Arrange: base/hop links to outside; the root is hop (empty target) or outside itself (a folder that is denied)
         using var tree = new TestTree();
         var hop = Path.Join(tree.Base, "hop");
         TestTree.CreateFolderLink(hop, tree.Outside);
-        var openedByPath = new List<string>();
-        var denied = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
-        {
-            MapOpenChild = (name, result) =>
-            {
-                if (name != "outside")
-                {
-                    return result;
-                }
+        var opened = new List<string>();
+        var primitives = Untraceable(way, opened, "outside");
+        var given = way == "EmptyTarget" ? hop : tree.Outside;
 
-                result.Handle?.Dispose();
-                return new ChildResult(null, ChildStatus.AccessDenied);
-            },
-        };
-        var emptyTarget = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
+        // Act
+        using var roots = RootSet.Open(primitives, tree.Base, [given], mode, false);
+
+        // Assert: opened by path as written, held, and nothing else is open
+        Assert.Equal([tree.Outside], roots.Roots.Select(root => root.RealPath));
+        Assert.Contains(given, opened);
+        Assert.Empty(primitives.Leaked(roots.Roots.Select(root => root.Handle).ToArray()));
+    }
+
+    /// <summary>
+    ///     Validates that a scope with more than one root refuses a root whose path cannot be traced (a link to a network,
+    ///     device, or volume target, here an empty one, an endless loop of links, or a folder that cannot be searched), in
+    ///     both contained modes, with a shared ancestor of two roots that is the untraceable part: the refusal is
+    ///     <c>InvalidOption</c>, names the first such root as the host wrote it and says to name a path that can be
+    ///     traced, and no path below the outer root is ever opened by path (only the file-system root is), nor does the
+    ///     placement open any folder below a link it cannot trace.
+    /// </summary>
+    /// <param name="mode">The link mode.</param>
+    /// <param name="way">How the path cannot be traced: <c>EmptyTarget</c>, <c>LinkLoop</c> or <c>UnsearchableFolder</c>.</param>
+    [Theory]
+    [InlineData(LinkMode.Block, "EmptyTarget")]
+    [InlineData(LinkMode.Within, "EmptyTarget")]
+    [InlineData(LinkMode.Block, "LinkLoop")]
+    [InlineData(LinkMode.Within, "LinkLoop")]
+    [InlineData(LinkMode.Block, "UnsearchableFolder")]
+    [InlineData(LinkMode.Within, "UnsearchableFolder")]
+    public void RootSet_Open_UntraceableSharedAncestorTwoRoots_RefusedBeforeAnyPathBelowIsOpened(LinkMode mode, string way)
+    {
+        // Arrange: the shared ancestor of both roots is untraceable: base/hop links to outside, which holds a/b (one root
+        // inside the other), or outside/anc is a folder that cannot be searched and holds r1 and r2
+        using var tree = new TestTree();
+        var hop = Path.Join(tree.Base, "hop");
+        TestTree.CreateFolderLink(hop, tree.Outside);
+        Directory.CreateDirectory(tree.O("a/b"));
+        Directory.CreateDirectory(tree.O("anc/r1"));
+        Directory.CreateDirectory(tree.O("anc/r2"));
+        var opened = new List<string>();
+        var primitives = Untraceable(way, opened, "anc");
+        string[] given = way == "UnsearchableFolder"
+            ? [tree.O("anc/r1"), tree.O("anc/r2")]
+            : [Path.Join(hop, "a"), Path.Join(hop, "a", "b")];
+
+        // Act
+        var error = Record.Exception(() => RootSet.Open(primitives, tree.Base, given, mode, false));
+
+        // Assert: refused, naming the first root as given and the fix; only the file-system root was opened by path
+        var refused = Assert.IsType<PathException>(error);
+        Assert.Equal(PathFault.InvalidOption, refused.Fault);
+        Assert.Equal(given[0], refused.Input);
+        Assert.Contains(given[0], refused.Message);
+        Assert.Contains("root 1", refused.Message);
+        Assert.Contains("path that can be traced", refused.Message);
+        Assert.All(opened, path => Assert.True(path == Path.GetPathRoot(path), $"opened by path: {path}"));
+        if (way != "UnsearchableFolder")
         {
-            MapReadLink = (name, target) => name == "hop" ? string.Empty : target,
-            Before = (operation, path) =>
-            {
-                if (operation == PrimitiveOperation.OpenRoot && path is not null)
-                {
-                    openedByPath.Add(path);
-                }
-            },
+            // The link is never opened, so nothing it leads to is
+            Assert.DoesNotContain(primitives.OpenedRealPaths, real => real.StartsWith(tree.Outside, StringComparison.OrdinalIgnoreCase));
+        }
+
+        Assert.Empty(primitives.Leaked());
+    }
+
+    /// <summary>
+    ///     Validates that one untraceable root among traceable ones refuses the scope whatever the order: the refusal
+    ///     names that root as given (the same root twice is refused as the first of them), and the traceable root is not
+    ///     opened by path either, because nothing is opened before every root is placed.
+    /// </summary>
+    /// <param name="order">Which roots are given: <c>TraceableFirst</c>, <c>UntraceableFirst</c> or <c>Duplicates</c>.</param>
+    [Theory]
+    [InlineData("TraceableFirst")]
+    [InlineData("UntraceableFirst")]
+    [InlineData("Duplicates")]
+    public void RootSet_Open_UntraceableRootAmongTraceableOnes_RefusedNamingThatRoot(string order)
+    {
+        // Arrange: base/hop links to outside and cannot be traced; root is an ordinary folder
+        using var tree = new TestTree();
+        var hop = Path.Join(tree.Base, "hop");
+        TestTree.CreateFolderLink(hop, tree.Outside);
+        var opened = new List<string>();
+        var primitives = Untraceable("EmptyTarget", opened, "hop");
+        string[] given = order switch
+        {
+            "TraceableFirst" => [tree.Root, hop],
+            "UntraceableFirst" => [hop, tree.Root],
+            _ => [hop, hop],
         };
 
         // Act
-        using var unsearchable = RootSet.Open(denied, tree.Base, [tree.Root, tree.Outside], LinkMode.Block, false);
-        using var linked = RootSet.Open(emptyTarget, tree.Base, [tree.Root, hop], LinkMode.Block, false);
-        var missing = Assert.Throws<PathException>(() => RootSet.Open(emptyTarget, tree.Base, [tree.Root, Path.Join(hop, "missing")], LinkMode.Block, false));
+        var error = Record.Exception(() => RootSet.Open(primitives, tree.Base, given, LinkMode.Block, false));
 
         // Assert
-        Assert.Equal([tree.Root, tree.Outside], unsearchable.Roots.Select(root => root.RealPath));
-        Assert.Equal([tree.Root, tree.Outside], linked.Roots.Select(root => root.RealPath));
-        Assert.Contains(hop, openedByPath);
-        Assert.Equal(PathFault.NotFound, missing.Fault);
-        Assert.Empty(denied.Leaked(unsearchable.Roots.Select(root => root.Handle).ToArray()));
-        Assert.Empty(emptyTarget.Leaked(linked.Roots.Select(root => root.Handle).ToArray()));
+        var refused = Assert.IsType<PathException>(error);
+        Assert.Equal(PathFault.InvalidOption, refused.Fault);
+        Assert.Equal(hop, refused.Input);
+        Assert.Contains($"root {Array.IndexOf(given, hop) + 1} cannot be traced", refused.Message);
+        Assert.DoesNotContain(opened, path => path != Path.GetPathRoot(path));
+        Assert.Empty(primitives.Leaked());
+    }
+
+    /// <summary>
+    ///     Validates that a missing root behind an untraceable link is refused as untraceable (the placement cannot tell
+    ///     that the name is missing), while a missing root that can be traced is still not found.
+    /// </summary>
+    [Fact]
+    public void RootSet_Open_MissingRootBehindUntraceableLink_RefusedAsUntraceable()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        var hop = Path.Join(tree.Base, "hop");
+        TestTree.CreateFolderLink(hop, tree.Outside);
+        var primitives = Untraceable("EmptyTarget", [], "hop");
+
+        // Act
+        var behind = Record.Exception(() => RootSet.Open(primitives, tree.Base, [tree.Root, Path.Join(hop, "missing")], LinkMode.Block, false));
+        var traced = Record.Exception(() => RootSet.Open(primitives, tree.Base, [tree.Root, tree.R("missing")], LinkMode.Block, false));
+
+        // Assert
+        Assert.Equal(PathFault.InvalidOption, Assert.IsType<PathException>(behind).Fault);
+        Assert.Equal(PathFault.NotFound, Assert.IsType<PathException>(traced).Fault);
+        Assert.Empty(primitives.Leaked());
+    }
+
+    /// <summary>
+    ///     Makes primitives under which the name <paramref name="name"/> cannot be traced by names: a link with an empty
+    ///     target, a link that leads to itself, or a folder that cannot be searched. Every path opened by path is
+    ///     recorded.
+    /// </summary>
+    /// <param name="way"><c>EmptyTarget</c>, <c>LinkLoop</c> or <c>UnsearchableFolder</c>.</param>
+    /// <param name="opened">Receives every path passed to the open by path.</param>
+    /// <param name="name">The name of the link (for the link ways, always <c>hop</c>) or of the folder.</param>
+    /// <returns>The wrapped primitives.</returns>
+    private static FaultInjectingPrimitives Untraceable(string way, List<string> opened, string name)
+    {
+        var primitives = Recording(opened, []);
+        switch (way)
+        {
+            case "EmptyTarget":
+                primitives.MapReadLink = (linkName, target) => linkName == "hop" ? string.Empty : target;
+                break;
+            case "LinkLoop":
+                primitives.MapReadLink = (linkName, target) => linkName == "hop" ? "hop" : target;
+                break;
+            default:
+                primitives.MapOpenChild = (childName, result) =>
+                {
+                    if (childName != name)
+                    {
+                        return result;
+                    }
+
+                    result.Handle?.Dispose();
+                    return new ChildResult(null, ChildStatus.AccessDenied);
+                };
+                break;
+        }
+
+        return primitives;
     }
 
     /// <summary>
@@ -1750,10 +1877,13 @@ public class RootSetTests
     }
 
     /// <summary>
-    ///     Validates that a link below an outer root that names another machine is never contacted: where a link on the
-    ///     path of a root below another root leads to a network target (the form Windows stores for a link to a share) the
-    ///     root is refused at both contained levels without opening anything by path but the outer root; a root that is
-    ///     itself such a link, above or at an outermost root, is the host's own input and is opened as written. Windows
+    ///     Validates that a link below an outer root that names another machine is never contacted, and that a root which
+    ///     is itself such a link is refused when the scope has more than one root: the placement cannot trace a link to a
+    ///     network target (the form Windows stores for a link to a share), so the scope is refused with
+    ///     <c>InvalidOption</c> naming that root before anything but the file-system root is opened by path; a single
+    ///     root that is such a link is the host's own input and is opened as written; and a root below an outer root
+    ///     through such a link is stopped by the outer root's walk (the placement finds the outer root as a container, so
+    ///     nothing is untraceable) and refused at both contained levels with only the outer root opened by path. Windows
     ///     only: no other platform stores such a target.
     /// </summary>
     /// <param name="mode">The link mode.</param>
@@ -1774,15 +1904,25 @@ public class RootSetTests
         primitives.MapReadLink = (_, target) => target is null ? null : @"\??\UNC\attacker\share\x";
 
         // Act
-        using var outer = RootSet.Open(primitives, tree.Base, [tree.Root, hop], mode, false);
+        var outer = Record.Exception(() => RootSet.Open(primitives, tree.Base, [tree.Root, hop], mode, false));
+        var openedForOuter = opened.ToList();
+        opened.Clear();
+        using var single = RootSet.Open(primitives, tree.Base, [hop], mode, false);
+        var openedForSingle = opened.ToList();
+        opened.Clear();
         var nested = Record.Exception(() => RootSet.Open(primitives, tree.Base, [tree.Root, tree.R("vendor/styles")], mode, false));
 
-        // Assert: a root that is itself such a link is the host's own input and is opened as written; below an outer root
-        // nothing but the file-system root and the outer roots was opened by path, and the link was refused
-        Assert.Equal(2, outer.Roots.Count);
+        // Assert: the root that is such a link is refused with more than one root, and nothing but the file-system root
+        // was opened by path; alone, it is opened as written; below an outer root nothing but the file-system root and
+        // the outer root was opened by path, and the link was refused
+        var refused = Assert.IsType<PathException>(outer);
+        Assert.Equal(PathFault.InvalidOption, refused.Fault);
+        Assert.Equal(hop, refused.Input);
+        Assert.All(openedForOuter, path => Assert.True(path == Path.GetPathRoot(path), $"opened by path: {path}"));
+        Assert.Contains(hop, openedForSingle);
+        Assert.Single(single.Roots);
         Assert.IsType<PathAccessException>(nested);
-        Assert.All(opened, path => Assert.True(path == tree.Root || path == hop || path == Path.GetPathRoot(path), $"opened by path: {path}"));
-        Assert.Contains(hop, opened);
-        Assert.Empty(primitives.Leaked(outer.Roots.Select(root => root.Handle).ToArray()));
+        Assert.All(opened, path => Assert.True(path == tree.Root || path == Path.GetPathRoot(path), $"opened by path: {path}"));
+        Assert.Empty(primitives.Leaked(single.Roots.Select(root => root.Handle).ToArray()));
     }
 }

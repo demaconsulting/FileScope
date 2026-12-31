@@ -116,16 +116,21 @@ The scenarios are grouped by system requirement; platform-filtered scenarios nam
   `RootSet_Open_NestedRootWithoutLink_ReachedByAWalkNotByPath` - a nested folder root and a nested file root without a
   link are held, in the order given, and still opened by a walk and not by path;
   `RootSet_Open_LinkToANetworkShare_NeverOpenedByPath` (Windows only: no other platform stores such a target; linked
-  with a `windows@` prefix) - a root that is itself a link read as a link to `\\attacker\share` is the host's own input
-  and is opened as written, while a root below another root is refused with nothing opened by its path, in both
-  contained modes; `RootSet_Open_RootPathThatCannotBeWalked_OutermostOpenedAsWritten`,
-  `RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk`, and
-  `RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused` - a root whose path cannot be walked
-  by names, or that is reached through a link above the outer root, is opened as written and held, and a root inside
-  it is reached by a walk, while a link planted below an outer root is still refused;
-  `RootSet_Open_RootsContainedInEachOther_FirstGivenIsTheHostsOwnPath` - of two roots
-  each written through the other's link, the first given is the host's own path and the other is reached by a contained
-  walk and refused at its link (`LinkRefused`, tested at Block), in both orders;
+  with a `windows@` prefix) - a scope whose second root is itself a link read as a link to `\\attacker\share` is refused
+  with `InvalidOption` naming it and nothing but the file-system root is opened by path, the same link as the only root
+  is the host's own input and is opened as written, and a root below another root is refused with nothing opened by its
+  path, in both contained modes; `RootSet_Open_UntraceableSharedAncestorTwoRoots_RefusedBeforeAnyPathBelowIsOpened`,
+  `RootSet_Open_UntraceableRootAmongTraceableOnes_RefusedNamingThatRoot`, and
+  `RootSet_Open_SingleRootThroughUntraceablePath_OpenedAsWritten` - with a link read as empty or as a loop, or a folder
+  that cannot be searched, a scope with more than one root is refused with `InvalidOption` naming the first untraceable
+  root, in both modes, and no path below the outer root is opened by path (only the file-system root); a single root is
+  opened as written; `FileScope_Contained_RootsBehindUntraceableLink_CreationRefusedWithInvalidOption` - the same
+  through `Scope.Create`; `RootSet_Open_LinkAboveTheOuterRoot_OuterAsWrittenInnerByWalk` (the macOS `/tmp` case), and
+  `RootSet_Open_SymlinkedParentOfTheOuterRoot_RootsHeldAndLinkBelowStillRefused` - a link above the outer root that can
+  be traced keeps working: the roots are held and a root inside the outer root is reached by a walk, while a link
+  planted below an outer root is still refused; `RootSet_Open_RootsContainedInEachOther_FirstGivenIsTheHostsOwnPath` -
+  of two roots each written through the other's link, the first given is the host's own path and the other is reached by
+  a contained walk and refused at its link (`LinkRefused`, tested at Block), in both orders;
   `RootSet_Open_RootPathRetargetedAfterPlacing_RefusedChanged`
   - a link on a root's path retargeted between the placement and the open is refused `Changed` and no handle is left
   open.

@@ -15,7 +15,10 @@ a scope with two or more roots is first *placed*, by a walk of its path that fol
 the folders it stands in, and only the outermost roots are opened by path; a nested root is reached by a contained walk
 from the held handle of its outer root, under the scope's link mode, by the walk every access uses, which also tells
 whether it is a file or a folder, and any refusal fails the creation (FileScope issue 54). Nothing a link below an outer
-root names is opened or followed before the scope has decided.
+root names is opened or followed before the scope has decided. A scope with more than one root whose root cannot be
+placed, because its path crosses a link to a network, device, or volume target, an empty or looping link, or a folder
+that cannot be searched, is refused with `InvalidOption` before any root is opened (the host names a path that can be
+traced); a single root is opened as the host wrote it.
 **Which root lies inside which is decided by the file system, by the identity of the folders a root's path passes, never
 by how the roots are spelled** (see *Nesting by Identity* below). It
 classifies each root's file system; the fail-closed decisions on that classification and on the platform's
@@ -69,9 +72,8 @@ name relative to the folder held before and stops **in front of** the first link
 outer root, whoever planted it, is never read, opened, or followed before the scope decides. Ancestors above the first
 such folder are the host's own path and stay trusted, links included (the one place where a link of a root is read and
 its target walked by names, before the outer root is known, is the residual R27 of the threat model; a root whose path
-cannot be walked by names at all is the exception to the placement: it is opened as written and cannot contain another
-root, see step 5 of `Open`); everything below
-it is content of that root and is walked from its held handle under the link mode (the #54 rule), however the path
+cannot be walked by names at all is refused when the scope has more than one root, see step 5 of `Open`); everything
+below it is content of that root and is walked from its held handle under the link mode (the #54 rule), however the path
 reached it: through an alias, a link to a link planted inside it, or a link into the middle of it. The reasons the
 approach is correct, and what stays trusted, are in the threat model (*Nested Roots*, R27).
 
@@ -109,9 +111,8 @@ opened handles, where they only refuse or choose among roots (*Path Text Is Neve
    folder with `OpenFolderToSearch`: only to look names up in it, to read its identity, and (in the following mode,
    below) to read a link in it, so where reading is denied but searching is allowed (`--x`) Linux (`O_PATH`) and macOS
    13 and later (`O_SEARCH`) retry with a search-only open and the folder is passed; the handle is never listed,
-   reopened, or read. Where the platform has no such open (macOS before 13) such a folder makes the root unwalkable (see
-   below: it is opened as written, not refused). The result
-   for a root is one of:
+   reopened, or read. Where the platform has no such open (macOS before 13) such a folder makes the root untraceable
+   (see below: the scope is refused). The result for a root is one of:
    - a root whose path has no link is placed at once: a folder root (it ends in a folder, and is a *candidate
      container*), or a file root (its last written name is a file, so its walk ends in the folder that holds it, and the
      root is placed by that folder); a name that is missing, or a file with names below it, is `NotFound`;
@@ -129,17 +130,20 @@ opened handles, where they only refuse or choose among roots (*Path Text Is Neve
      or volume form is never followed by this walk (`PathWalker.InterpretTarget`); see the next paragraph.
 
    A path that cannot be walked name by name (a link on or above the root whose target is a network, device, or volume
-   form, an empty target, a loop, or a folder the process cannot search) is **not refused**. Links above or at an
-   outermost root are the host's own input, so such a root is an *unwalkable* root (`Landing.Unwalkable`): it is an
-   outermost root, opened by path as the host wrote it in step 6 with no identity check against the placement (there is
-   none), and it is never a container of another root, because its identity is not known before it is opened (residual
-   R27). It holds for every scope with two or more roots, also when the other roots are file roots or duplicates. A root
-   that is named missing is still `NotFound`. Placement is repeated while other roots are placed first, so a root whose
-   path runs through a link **below** a known outer root is still stopped by that outer root's walk before the link is
-   read (it is nested, and refused or admitted by its contained walk in step 7). The passes are bounded (the following
-   mode is used at most once for each root); the only `InvalidOption` left in placement is the safety bound, when the
-   placement does not settle because the folders on the paths of the roots keep changing. A single-root scope is not
-   placed and was never affected; 0.3.0 opened every root by path as written.
+   form, an empty target, a loop, or a folder the process cannot search) cannot be traced, and the scope is **refused**
+   with `InvalidOption`, naming the first such root as the host wrote it and saying to name a path that can be traced
+   (for example the real path of the root), when the placement is stable and before any root is opened by path. Such a
+   root is an *untraceable* root (`Landing.Unwalkable`): its identity is not known before it is opened, so it cannot be
+   told whether another root lies inside it or it lies inside another, and opening it by path could contact another
+   machine or follow a link planted below an outer root. The decision holds for every scope with two or more roots, also
+   when the other roots are file roots or duplicates, and it is taken only at the end of the placement: while other
+   roots are placed first and the containers change, a root whose path runs through a link **below** a known outer root
+   is still stopped by that outer root's walk before the link is read (it is nested, so nothing is untraceable, and it
+   is refused or admitted by its contained walk in step 7). Links above or at an outer root that can be traced keep
+   working: they are the host's own input. A root that is named missing and traceable is still `NotFound`. The passes
+   are bounded (the following mode is used at most once for each root); the other `InvalidOption` of placement is the
+   safety bound, when the placement does not settle because the folders on the paths of the roots keep changing. A
+   single-root scope is not placed and is not affected: it is opened as the host wrote it, whatever its path crosses.
 6. **Open.** Open each **outermost** root (every root that is not nested) with `OpenRoot`, exactly as the host wrote it,
    following links, because folders above and at a root the host names are trusted (a root that is itself a link, for
    example to a share, is followed), read its facts, refuse anything that is neither a folder nor a regular file with
@@ -153,8 +157,7 @@ opened handles, where they only refuse or choose among roots (*Path Text Is Neve
    requested spelling is not a UNC path: a file server may report any file-system name, so a root written as a network
    path is never local. In a scope with two or more roots the open must reach what the placement found: the folder
    identity and the kind (file or folder) must be those of the walk, or the root is refused with `Changed` (a path whose
-   walk by names and whose open by path disagree cannot be trusted; a path retargeted after it was placed). An
-   unwalkable root has no placement to compare with, so this check is skipped for it. The handles
+   walk by names and whose open by path disagree cannot be trusted; a path retargeted after it was placed). The handles
    opened for a root are closed on every failure.
 7. **Nest.** Open each nested root from the held handle of the outermost root that has the identity of its container
    (`OpenNestedRoot`), the shallowest first so that a link of a deeper root may lead into a root opened before it,
@@ -260,9 +263,10 @@ decision of its walk, thrown as the access refusal it is (`LinkRefused` naming t
 Within with the link named in the message, `MountCrossing`, and the others of a walk), as `Changed` when the open of an
 outermost root, or the folder a nested root's walk holds, is not what the placement or the first look found, or as
 `NotFound`, `ShortName`, or `InvalidOption` as above; a root whose path cannot be walked name by name (in a scope with
-two or more roots, including a link to a network, device, or volume target, which the placement never follows) is not
-refused for that: it is opened as written (see step 5), and the `InvalidOption` left in placement is the safety bound
-when placement does not settle. The refusal "the roots are each other's container"
+two or more roots, including a link to a network, device, or volume target, which the placement never follows) is
+refused with `InvalidOption`, naming that root as written and saying to name a path that can be traced, before any root
+is opened by path (see step 5); the same `InvalidOption` is the safety bound when placement does not settle. A scope
+with one root is opened as written. The refusal "the roots are each other's container"
 no longer exists: of two roots each written through the other's link, the one given first is the host's own path and the
 other is refused at its link by its contained walk. A root named inside a file root is a path that does not exist, so
 `NotFound`. Null

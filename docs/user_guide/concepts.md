@@ -82,22 +82,21 @@ root, so writing the outer root through an alias or a link to it, with a short (
   does not exist (`NotFound`).
 - With more than one root, FileScope walks the path of each root name by name (also when the other roots are file roots
   or duplicates; a folder that denies reading but allows searching, such as mode 711 for another user, is passed on
-  Linux and macOS 13 and later). A root whose path cannot be walked by names (a link on or above it that leads to a
-  network, device, or volume target, an empty target or a loop, or a folder the process cannot search, such as a
-  search-only folder on macOS before 13) is **not refused**: links above or at a root you name are your own input, so
-  the root is opened as you wrote it, like any outermost root, and it is never treated as containing another root (a
-  root named missing is still `NotFound`). A root whose path runs through a link *below* a known outer root is still
-  stopped by that outer root's walk and refused at the link as above. The only `InvalidOption` left is when the folders
-  on the paths of the roots keep changing during creation (a scope with a single root is not walked). A folder that is
-  the same object as a folder inside another root but is reached through a bind mount, a `subst` drive, or a hard-linked
-  folder, not a link, is not seen as inside it; do not grant both. Two cases are not covered (threat model R27 and the
-  Security Model): when an outer root is named *only* through an alias or link of your own, and another root's path
-  holds a link planted below it, that link's target may be read and walked by names (never opened by path, and never a
-  network, device, or volume target on Windows) before the outer root is known; on Linux and macOS that walk could
-  trigger an automount on an intermediate folder (not tested on a running automount setup). And when you name an outer
-  root and a second root inside it both through one link to a share, device, or volume (or an unsearchable folder),
-  neither can be recognized as nested, so both are opened as written and a link planted between them is followed: name
-  each root by its real path, or reach them without that link.
+  Linux and macOS 13 and later). A root whose path cannot be traced (a link on or above it that leads to a network,
+  device, or volume target, an empty target or a loop, or a folder the process cannot search, such as a search-only
+  folder on macOS before 13) **refuses the scope** with `InvalidOption`, naming that root as you wrote it: with more
+  than one root FileScope must know where every root lies before it opens any, so name a path that can be traced (for
+  example the real path of the root), or use one root. A scope with a single root is not walked and is opened as you
+  wrote it, and a link above or at a root you name that can be traced keeps working. A root named missing is still
+  `NotFound`. A root whose path runs through a link *below* a known outer root is still stopped by that outer root's
+  walk and refused at the link as above. The other `InvalidOption` is when the folders on the paths of the roots keep
+  changing during creation. A folder that is the same object as a folder inside another root but is reached through a
+  bind mount, a `subst` drive, or a hard-linked folder, not a link, is not seen as inside it; do not grant both. One
+  case is not covered (threat model R27 and the Security Model): when an outer root is named *only* through an alias or
+  link of your own, and another root's path holds a link planted below it, that link's target may be read and walked by
+  names (never opened by path, and never a network, device, or volume target on Windows) before the outer root is known;
+  on Linux and macOS that walk could trigger an automount on an intermediate folder (not tested on a running automount
+  setup).
 
 When a tool runs in a contained mode and its user names no root, the roots default to the working directory and the
 folder of the tool's configuration file.

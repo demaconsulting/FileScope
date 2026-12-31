@@ -76,8 +76,9 @@ public bool TryMove(string source, string destination, bool overwrite, out PathD
 3. Open the `RootSet` (base, roots, and mode rules; the placing of the roots by a walk that follows no link, so a root
    inside another root is never opened by its path; real paths; held handles; locality classification). A root is an
    existing folder or an existing regular file (a file root is a folder root that contains only that file: see
-   *RootSet*); a root that does not exist, or is neither, is refused with `NotFound`. Naming a root authorizes opening
-   it as written: an outermost root that is a link to a share contacts the share, which step 4 then refuses with
+   *RootSet*); a root that does not exist, or is neither, is refused with `NotFound`; with more than one root, a root
+   whose path cannot be traced is refused with `InvalidOption` before any root is opened. Naming a root authorizes
+   opening it as written: a single root that is a link to a share contacts the share, which step 4 then refuses with
    `NetworkRefused` unless reduced guarantees are accepted, but the open has happened; a host that does not want that
    writes the real path, or the UNC form.
 4. In a contained mode without the opt-in, refuse the first root that is not local with `PathAccessException`

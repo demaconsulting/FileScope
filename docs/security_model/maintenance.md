@@ -128,11 +128,11 @@ residual, and each is documented under its risk number in the threat model:
   link is removed by other means or the scope is used at `Within` or `Follow`.
 
 One residual of the same list is not a race. **R27: the roots are opened as the host wrote them.** Naming a root
-authorizes opening it as written, so a root that is a link to a network share contacts the share (`Scope.Create` then
-refuses it with `NetworkRefused` unless `AcceptReducedGuarantees`, but the open has happened); the host writes the real
-path, or the UNC form, if that is not wanted. A root inside another root is never opened by its path: it is reached from
-its outer root by a walk that holds the outer root's handle, so a link planted below an outer root is decided by the
-link mode before anything it names is opened. What remains is the case of an outer root that the host names **only
+authorizes opening it as written, so a single root that is a link to a network share contacts the share (`Scope.Create`
+then refuses it with `NetworkRefused` unless `AcceptReducedGuarantees`, but the open has happened); the host writes the
+real path, or the UNC form, if that is not wanted. A root inside another root is never opened by its path: it is reached
+from its outer root by a walk that holds the outer root's handle, so a link planted below an outer root is decided by
+the link mode before anything it names is opened. What remains is the case of an outer root that the host names **only
 through an alias or a link of its own**, with a link planted below it on the path of **another** root and fewer names
 before that link than the alias has: the target of that link is then read and walked **by names** (a real open of each
 component with `O_NOFOLLOW` and `O_DIRECTORY`, never an open of the whole path, and never a network, device, or volume
@@ -142,13 +142,13 @@ automount on an intermediate component (**unverified**: it has not been run on a
 the kernel's lookup flags, under which the last component of an open with `O_PATH` or `O_NOFOLLOW` is not an automount
 trigger and the components before it are). There is no credential leak on POSIX, because nothing there authenticates to
 a name chosen by the attacker unless the automount daemon has a wildcard map; the exposure is a side effect and a hang.
-A root whose own path **cannot be walked by names** (a link on or above it to a share, device, or volume target, an
-empty target or a loop, or a folder the process cannot search) is not refused: it is opened as written, like any other
-outermost root, and it cannot be recognized as a container. A second root that lies inside it **and** is reached through
-the same untraceable link above it (both necessarily unwalkable) is therefore not found nested and is also opened as
-written, so a link planted between the two is followed by that open. It needs the host to name both roots through one
-link to a share, device, or volume (or an unsearchable ancestor) and an attacker able to plant a link inside the outer
-one; a root below an outer root that can be walked is still stopped by the walk of that outer root.
+A root whose own path **cannot be traced** (a link on or above it to a share, device, or volume target, an empty target
+or a loop, or a folder the process cannot search) cannot be placed, and opening it by path could contact another machine
+or follow a link planted below an outer root. When the scope has more than one root it is therefore **refused** with
+`InvalidOption`, naming that root as the host wrote it and saying to name a path that can be traced (for example its
+real path), before any root is opened by path. A scope with a single root is opened as the host wrote it, and a link
+above or at an outer root that can be traced keeps working; a root below an outer root is still stopped by the walk of
+that outer root.
 
 On Windows several windows do not exist: a folder root is held without delete sharing, so it can be neither renamed nor
 opened for deletion, and a file opened for a conditional deletion or a move is held while the decision is made. The
