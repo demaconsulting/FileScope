@@ -1175,6 +1175,40 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
+    ///     Validates that a name read from native memory never reads past the capacity of its field: a name that ends at
+    ///     the last byte of the field is read, and a field without a terminator is refused as an I/O error even when a
+    ///     terminator happens to follow the field (a read of the byte after the last one would have found it and
+    ///     returned a name one byte longer than the field).
+    /// </summary>
+    [Fact]
+    public void PosixPrimitives_ReadNativeName_FieldWithoutTerminator_RefusedWithoutReadingPastTheField()
+    {
+        // Arrange: a field of 8 bytes, and the byte after it holds a terminator
+        const int capacity = 8;
+        var memory = Marshal.AllocHGlobal(capacity + 1);
+        try
+        {
+            // Act / Assert: seven characters and the terminator in the last byte are read
+            Marshal.Copy("abcdefg\0\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Equal("abcdefg", PosixPrimitives.ReadNativeName(memory, capacity));
+
+            // Act / Assert: eight characters fill the field, so there is no terminator in it, though one follows it
+            Marshal.Copy("abcdefgh\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Throws<IOException>(() => PosixPrimitives.ReadNativeName(memory, capacity));
+
+            // Act / Assert: an empty name and a name with a supplementary character
+            Marshal.Copy("\01234567\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Equal(string.Empty, PosixPrimitives.ReadNativeName(memory, capacity));
+            Marshal.Copy("\u00E9\U0001F600\0\0\0"u8.ToArray(), 0, memory, capacity + 1);
+            Assert.Equal("\u00E9\U0001F600", PosixPrimitives.ReadNativeName(memory, capacity));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(memory);
+        }
+    }
+
+    /// <summary>
     ///     Builds the text that the strict decoder gives for bytes that are not valid UTF-8: each byte as the unpaired
     ///     surrogate U+DC00 plus the byte.
     /// </summary>
@@ -1324,26 +1358,22 @@ public class PosixPrimitivesTests
     }
 
     /// <summary>
-    ///     Validates that a link target of a few thousand bytes is read whole (the buffer is one byte larger than the
-    ///     limit, so a target is never silently cut at the limit).
+    ///     Validates that a link target of the longest length the platform holds is read whole: 4,095 bytes on Linux
+    ///     (the path limit less the terminator) and 1,023 bytes on macOS (the path limit there, 1,024, less the terminator). The read buffer is
+    ///     one byte larger than the limit of the reader (4,096 bytes), so a target is never silently cut at the limit.
     /// </summary>
     [Fact]
-    public void PosixPrimitives_ReadLink_LongTarget_ReadWhole()
+    public void PosixPrimitives_ReadLink_LongestTargetOfPlatform_ReadWhole()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Linux and macOS only");
 
-        // Arrange: a target of about 3,000 bytes (macOS refuses a symbolic link target longer than 1,023 bytes)
+        // Arrange: an absolute target of exactly the longest length of this platform (a symbolic link target is limited
+        // to 1,023 bytes on macOS, which is below the 4,095 of Linux, so one size cannot serve both)
+        var longest = OperatingSystem.IsMacOS() ? 1023 : 4095;
+        var target = LongTarget(longest);
+        Assert.Equal(longest, target.Length);
         using var tree = new TestTree();
-        var target = "/" + string.Join('/', Enumerable.Repeat(new string('t', 99), 30));
-        try
-        {
-            tree.SymbolicLink("long-link", target);
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
-        {
-            Assert.Skip("this file system cannot hold such a link target: " + ex.Message);
-        }
-
+        tree.SymbolicLink("long-link", target);
         var primitives = FileSystemPrimitives.ForCurrentPlatform();
         using var root = primitives.OpenRoot(tree.Root);
 
@@ -1354,6 +1384,32 @@ public class PosixPrimitivesTests
         Assert.Equal(target, read);
     }
 
+    /// <summary>
+    ///     Builds an absolute path of exactly the given length from components of 99 characters (at most 255, as a name
+    ///     can be), with a shorter last component for the remainder.
+    /// </summary>
+    /// <param name="length">The length of the path in characters, at least two.</param>
+    /// <returns>The path.</returns>
+    private static string LongTarget(int length)
+    {
+        var builder = new System.Text.StringBuilder();
+        while (length - builder.Length >= 101)
+        {
+            builder.Append('/').Append('t', 99);
+        }
+
+        var rest = length - builder.Length;
+        if (rest == 100)
+        {
+            builder.Append('/').Append('t', 99);
+        }
+        else if (rest > 1)
+        {
+            builder.Append('/').Append('t', rest - 1);
+        }
+
+        return builder.ToString();
+    }
     /// <summary>
     ///     Validates that the kernel's whole-path resolve is never given a path with an invalid component: the platform
     ///     implementations defer to the component walk, which refuses it (Linux and macOS only).

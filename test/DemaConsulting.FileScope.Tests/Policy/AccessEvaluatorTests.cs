@@ -40,42 +40,37 @@ public class AccessEvaluatorTests
     {
         // Arrange: Windows rules and POSIX rules, every link mode
         var overlongWindows = "secrets.txt" + new string('x', 32768);
-        var modes = new[] { LinkMode.Follow, LinkMode.Within, LinkMode.Block };
-        var windows = modes.Select(mode => Open(mode, PathRules.Windows, @"C:\root")).ToList();
-        var posix = modes.Select(mode => Open(mode, PathRules.Posix, "/root")).ToList();
-        try
+        using var windowsFollow = Open(LinkMode.Follow, PathRules.Windows, @"C:\root");
+        using var windowsWithin = Open(LinkMode.Within, PathRules.Windows, @"C:\root");
+        using var windowsBlock = Open(LinkMode.Block, PathRules.Windows, @"C:\root");
+        using var posixFollow = Open(LinkMode.Follow, PathRules.Posix, "/root");
+        using var posixWithin = Open(LinkMode.Within, PathRules.Posix, "/root");
+        using var posixBlock = Open(LinkMode.Block, PathRules.Posix, "/root");
+        var windows = new[] { windowsFollow, windowsWithin, windowsBlock };
+        var posix = new[] { posixFollow, posixWithin, posixBlock };
+
+        // Act / Assert
+        Assert.Multiple(windows.SelectMany(scope => new (string Path, PathFault Fault)[]
         {
-            // Act / Assert
-            Assert.Multiple(windows.SelectMany(scope => new (string Path, PathFault Fault)[]
+            ("docs\\" + overlongWindows, PathFault.TooLong),
+            ("docs/" + new string('a', 256), PathFault.TooLong),
+            ("docs/a*b", PathFault.InvalidName),
+            ("docs/a?b.txt", PathFault.InvalidName),
+            ("docs/a<b", PathFault.InvalidName),
+        }.Select(c => (Action)(() =>
+            Assert.True(c.Fault == Check(scope, c.Path).Fault, c.Path.Length > 40 ? c.Path[..40] : c.Path))))
+            .Concat(posix.SelectMany(scope => new (string Path, PathFault Fault)[]
             {
-                ("docs\\" + overlongWindows, PathFault.TooLong),
                 ("docs/" + new string('a', 256), PathFault.TooLong),
-                ("docs/a*b", PathFault.InvalidName),
-                ("docs/a?b.txt", PathFault.InvalidName),
-                ("docs/a<b", PathFault.InvalidName),
-            }.Select(c => (Action)(() =>
-                Assert.True(c.Fault == Check(scope, c.Path).Fault, c.Path.Length > 40 ? c.Path[..40] : c.Path))))
-                .Concat(posix.SelectMany(scope => new (string Path, PathFault Fault)[]
-                {
-                    ("docs/" + new string('a', 256), PathFault.TooLong),
-                    ("docs/" + new string('\u00E9', 128), PathFault.TooLong),
-                    ("docs/a\uD800b", PathFault.InvalidName),
-                }.Select(c => (Action)(() => Assert.Equal(c.Fault, Check(scope, c.Path).Fault)))))
-                .ToArray());
+                ("docs/" + new string('\u00E9', 128), PathFault.TooLong),
+                ("docs/a\uD800b", PathFault.InvalidName),
+            }.Select(c => (Action)(() => Assert.Equal(c.Fault, Check(scope, c.Path).Fault)))))
+            .ToArray());
 
-            // Assert: a name at the limit, and '.' and '..' components, are not refused by the contract
-            Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/" + new string('a', 255)).IsAllowed));
-            Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/./a/../b").IsAllowed));
-        }
-        finally
-        {
-            foreach (var scope in windows.Concat(posix))
-            {
-                scope.Dispose();
-            }
-        }
+        // Assert: a name at the limit, and '.' and '..' components, are not refused by the contract
+        Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/" + new string('a', 255)).IsAllowed));
+        Assert.All(windows.Concat(posix), scope => Assert.True(Check(scope, "docs/./a/../b").IsAllowed));
     }
-
     /// <summary>
     ///     Validates that a name that has no valid text form is refused with the plain contract fault, whatever the
     ///     scope holds: under POSIX rules an unpaired surrogate (how bytes that are not valid UTF-8 are listed) is

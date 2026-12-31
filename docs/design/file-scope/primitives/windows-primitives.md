@@ -211,10 +211,15 @@ is not changed here.
 
 #### Error Handling
 
-`OpenRoot` maps `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` to `FileNotFoundException`, `ERROR_ACCESS_DENIED` to
+`OpenRoot` maps `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND`, and `ERROR_INVALID_NAME` to `FileNotFoundException`,
+`ERROR_ACCESS_DENIED` to
 `UnauthorizedAccessException`, and other errors to `IOException`. `OpenChild` maps `STATUS_OBJECT_NAME_NOT_FOUND`,
-`STATUS_OBJECT_PATH_NOT_FOUND`, `STATUS_NO_SUCH_FILE`, and `STATUS_DELETE_PENDING` to `NotFound` and
-`STATUS_ACCESS_DENIED` to `AccessDenied`; every other failing status throws `IOException` with the error converted by
+`STATUS_OBJECT_PATH_NOT_FOUND`, `STATUS_NO_SUCH_FILE`, `STATUS_DELETE_PENDING`, and `STATUS_OBJECT_NAME_INVALID` to
+`NotFound` and
+`STATUS_ACCESS_DENIED` to `AccessDenied`; a name that the file system refuses to spell (for example one with a control
+character) stores no entry, so a lookup of it is a missing name, and a change that would create it is refused by the
+policy as a proposed name before it reaches the call (`ParentWalker`); every other failing status throws `IOException`
+with the error converted by
 `RtlNtStatusToDosError` (`UnauthorizedAccessException` for access denied in `ReopenDirectory`). `ReadLink` returns
 `null` when the name no longer exists (the `OpenChild` not-found and delete-pending statuses), is no longer a link, or
 its reparse point was removed (`ERROR_NOT_A_REPARSE_POINT` from `FSCTL_GET_REPARSE_POINT`); every other failure throws

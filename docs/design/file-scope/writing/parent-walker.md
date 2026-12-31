@@ -49,8 +49,12 @@ gates of both paths before it walks either (see below):
    the result is returned with its decision, which carries the reduced-guarantee marker of the walk.
 5. **The final-name rule**, after the walk and before any change: under Windows rules a trailing dot or space is
    `InvalidName` and a reserved device name (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip
-   the dot or open a device. A refused folder on the way is therefore reported before a name rule, and no folder is
-   created for a name that is refused.
+   the dot or open a device. A name that the change creates (the final name when `createMissing` is set, as in every
+   write and in the destination of a move, and every folder that step 6 is about to create) is also a proposed name
+   (`NativeComponent.Check` with `NameUse.New`): the create and rename primitives refuse a name that only an existing
+   entry may have (a control character on Windows), so the policy decides it first and the operation returns a
+   decision instead of throwing from the primitive. A refused folder on the way is therefore reported before a name
+   rule, and no folder is created for a name that is refused.
 6. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
    or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its parent
    and then opened again through the walker, so whatever has the name by then is decided under the link mode (a link

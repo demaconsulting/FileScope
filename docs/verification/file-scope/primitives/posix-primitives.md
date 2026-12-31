@@ -199,6 +199,10 @@ and a failed directory read is an error instead of a short listing.
   - `PosixPrimitives_ListNames_InvalidUtf8Name_ListedAsUnpairedSurrogateAndNeverSentBack` (Ubuntu) - a folder created
     with the byte 0xFF in its name is listed as `bad` and U+DCFF (also with entry types ignored, where its kind stays
     unknown), `PathKey.TryPrepare` refuses it, and `OpenChild` and `DeleteEmptyFolder` refuse it with `InvalidName`.
-  - `PosixPrimitives_ReadLink_LongTarget_ReadWhole` (Ubuntu) - a link target of about 3,000 bytes is read whole. A
-    target longer than 4,096 bytes cannot be made on Linux or macOS (their limits are 4,095 and 1,023 bytes), so the
+  - `PosixPrimitives_ReadNativeName_FieldWithoutTerminator_RefusedWithoutReadingPastTheField` - a name that ends in the
+    last byte of its field is read, a field of non-zero bytes is an I/O error even when a terminator follows the field
+    (the scan checks the capacity before every read), and an empty and a supplementary-character name are read.
+  - `PosixPrimitives_ReadLink_LongestTargetOfPlatform_ReadWhole` (Ubuntu, macOS) - a link target of the longest length
+    the platform holds (4,095 bytes on Linux, 1,023 on macOS, which refuses a longer one) is read whole. A
+    target longer than 4,096 bytes cannot be made on Linux or macOS, so the
     error for an over-long target is not reachable by a test.

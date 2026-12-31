@@ -191,7 +191,10 @@ real path of `LinuxPrimitives` and `MacPrimitives` use it. A name so listed has 
 that matches a name already refuses it (issue 44), and `NativeComponent` refuses to send it back to the kernel, which
 replaces the former silent substitution of U+FFFD by a refusal; a listing that does not record entry types does not look
 such a name up. `ReadLink` reads into a buffer one byte larger than the 4,096-byte limit and reports a longer target as
-an `IOException` instead of returning the truncated target `readlinkat` would give.
+an `IOException` instead of returning the truncated target `readlinkat` would give. `ReadNativeName` is given the size
+of the `d_name` field (256 bytes on Linux, 1,024 on macOS) and tests the byte offset against it before every read, so a
+field without a terminator is an `IOException` and no byte beyond the field is read; `ReadString` returns `null` for a
+buffer without a terminator (a cut-off path is never reported, a cut-off file-system type name is unknown).
 
 #### Error Handling
 

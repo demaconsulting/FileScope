@@ -562,6 +562,38 @@ public class ParentWalkerTests
     }
 
     /// <summary>
+    ///     Validates that a name that a change creates is checked as a proposed name by the native name contract before
+    ///     anything is created, while a name that is only looked up is not (Windows, where a control character is legal in
+    ///     an existing name and illegal in a created one): the final name and a folder to be created are InvalidName when
+    ///     <c>createMissing</c> is set, no folder is created, and the final name alone is allowed otherwise.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_ProposedName_CreatingRefusedLookupAllowed()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "a control character is a legal name on Linux and macOS");
+
+        foreach (var mode in new[] { LinkMode.Follow, LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            using var scope = tree.Open(mode);
+
+            // Act
+            using var finalName = scope.Parents.Reach("a\tb.txt", createMissing: true, refuseReduced: false);
+            using var folderName = scope.Parents.Reach("new\tfolder/f.txt", createMissing: true, refuseReduced: false);
+            using var deeper = scope.Parents.Reach("ok/new\tfolder/f.txt", createMissing: true, refuseReduced: false);
+            using var lookup = scope.Parents.Reach("a\tb.txt", createMissing: false, refuseReduced: false);
+
+            // Assert
+            Assert.Equal(PathFault.InvalidName, finalName.Decision.Fault);
+            Assert.Equal(PathFault.InvalidName, folderName.Decision.Fault);
+            Assert.Equal(PathFault.InvalidName, deeper.Decision.Fault);
+            Assert.True(lookup.Decision.IsAllowed, $"{mode}: {lookup.Decision.Fault}");
+            Assert.Empty(Directory.GetFileSystemEntries(tree.Root));
+        }
+    }
+
+    /// <summary>
     ///     Validates that a folder created on the way and then replaced by a link to the outside before it is reached again
     ///     is refused under the link mode, so nothing is created through the link (deterministic race injection).
     /// </summary>

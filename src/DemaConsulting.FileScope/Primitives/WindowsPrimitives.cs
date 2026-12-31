@@ -190,6 +190,8 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <summary>A folder in the path does not exist (ERROR_PATH_NOT_FOUND).</summary>
     private const int ErrorPathNotFound = 3;
 
+    /// <summary>A name in the path is not valid for the Win32 file API (ERROR_INVALID_NAME).</summary>
+    private const int ErrorInvalidName = 123;
     /// <summary>Access is denied (ERROR_ACCESS_DENIED).</summary>
     private const int ErrorAccessDenied = 5;
 
@@ -198,6 +200,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
 
     /// <summary>The name does not exist (STATUS_OBJECT_NAME_NOT_FOUND).</summary>
     private const int StatusObjectNameNotFound = unchecked((int)0xC0000034);
+
+    /// <summary>The name is not valid for the file system (STATUS_OBJECT_NAME_INVALID).</summary>
+    private const int StatusObjectNameInvalid = unchecked((int)0xC0000033);
 
     /// <summary>A path component does not exist (STATUS_OBJECT_PATH_NOT_FOUND).</summary>
     private const int StatusObjectPathNotFound = unchecked((int)0xC000003A);
@@ -308,9 +313,12 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         if (raw == -1)
         {
             var error = Marshal.GetLastPInvokeError();
+            // A name that the Win32 file API cannot spell (ERROR_INVALID_NAME, for example a control character) names no
+            // entry this call can open: it is a missing entry, so a path walk answers NotFound and a change that would
+            // create the name is refused by the proposed-name rule, instead of this call throwing an I/O error
             throw error switch
             {
-                ErrorFileNotFound or ErrorPathNotFound =>
+                ErrorFileNotFound or ErrorPathNotFound or ErrorInvalidName =>
                     new FileNotFoundException($"'{fullyQualifiedPath}' does not exist.", fullyQualifiedPath),
                 ErrorAccessDenied => new UnauthorizedAccessException($"Access to '{fullyQualifiedPath}' is denied."),
                 _ => new IOException($"Opening '{fullyQualifiedPath}' failed with error {error}.", error),
@@ -535,8 +543,9 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
         string? fileSystemName = null;
         if (handle.Use(h => WindowsNative.GetVolumeInformationByHandle(h, 0, 0, out _, out _, out _, name, FileSystemNameChars)) != 0)
         {
+            // A name with no terminator is cut off: it is left unknown, which can only make the classification less than local
             var end = Array.IndexOf(name, '\0');
-            fileSystemName = new string(name, 0, end < 0 ? name.Length : end);
+            fileSystemName = end < 0 ? null : new string(name, 0, end);
         }
 
         // FILE_FS_DEVICE_INFORMATION: DeviceType u32 @0, Characteristics u32 @4
@@ -1509,12 +1518,15 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     }
 
     /// <summary>
-    ///     Decides whether an NTSTATUS means the name no longer exists (or is being deleted).
+    ///     Decides whether an NTSTATUS means the name no longer exists (or is being deleted), or cannot be the name of any
+    ///     entry (a name that the file system refuses to spell, for example one with a control character, so nothing is
+    ///     stored under it).
     /// </summary>
     /// <param name="status">The NTSTATUS of an open.</param>
-    /// <returns>True for the not-found and delete-pending statuses.</returns>
+    /// <returns>True for the not-found, invalid-name, and delete-pending statuses.</returns>
     private static bool IsGone(int status) =>
-        status is StatusObjectNameNotFound or StatusObjectPathNotFound or StatusNoSuchFile or StatusDeletePending;
+        status is StatusObjectNameNotFound or StatusObjectPathNotFound or StatusNoSuchFile or StatusDeletePending
+            or StatusObjectNameInvalid;
 
     /// <summary>
     ///     Throws for a failed NTSTATUS.

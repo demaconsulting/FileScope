@@ -214,7 +214,7 @@ internal sealed class ParentWalker
             }
 
             // Then the final-name rule, before any change is made at the name
-            var nameFault = FinalNameFault(name);
+            var nameFault = FinalNameFault(name, createMissing);
             if (nameFault != PathFault.None)
             {
                 direct.Handle!.Dispose();
@@ -312,7 +312,7 @@ internal sealed class ParentWalker
             // The target is walked like any path: a reduction that the caller cannot report, met on the way, comes
             // before the final-name rule of the target's name
             var reduced = target.Decision.ReducedGuarantees || parent.Decision.ReducedGuarantees;
-            var nameFault = FinalNameFault(target.Name);
+            var nameFault = FinalNameFault(target.Name, proposed: true);
             if (!(refuseReduced && reduced) && nameFault == PathFault.None)
             {
                 return new ParentResult(target.Folder, target.Name, target.Decision.WithReducedGuarantees(reduced))
@@ -413,13 +413,32 @@ internal sealed class ParentWalker
     /// <summary>
     ///     Decides whether a final name of a change is refused under the scope's lexical rules.
     /// </summary>
+    /// <remarks>
+    ///     A name that the change creates (a created or replaced file, a created folder, a move destination) is checked
+    ///     as a proposed name (<see cref="NameUse.New"/>), the rule of the create and rename primitives: the decision
+    ///     here is the same as the one the primitive would make, so the operation returns a decision and never throws
+    ///     because the primitive refuses the name later. The name of an entry that exists (a deletion, a move source) is
+    ///     already checked as an existing one by the walk.
+    /// </remarks>
     /// <param name="name">The final name.</param>
+    /// <param name="proposed">True when the change creates or replaces the entry with this name.</param>
     /// <returns>
-    ///     <see cref="PathFault.InvalidName"/> for a trailing dot or space and <see cref="PathFault.ReservedName"/> for a
-    ///     reserved device name under Windows rules; <see cref="PathFault.None"/> otherwise.
+    ///     The fault of the native name contract for a proposed name (<see cref="PathFault.InvalidName"/> or
+    ///     <see cref="PathFault.TooLong"/>), <see cref="PathFault.InvalidName"/> for a trailing dot or space and
+    ///     <see cref="PathFault.ReservedName"/> for a reserved device name under Windows rules;
+    ///     <see cref="PathFault.None"/> otherwise.
     /// </returns>
-    private PathFault FinalNameFault(string name)
+    private PathFault FinalNameFault(string name, bool proposed)
     {
+        if (proposed)
+        {
+            var contract = NativeComponent.Check(name, Roots.Rules, NameUse.New);
+            if (contract != PathFault.None)
+            {
+                return contract;
+            }
+        }
+
         if (!Roots.Rules.IsWindows)
         {
             return PathFault.None;
@@ -431,6 +450,26 @@ internal sealed class ParentWalker
         }
 
         return PortableName.IsReserved(name) ? PathFault.ReservedName : PathFault.None;
+    }
+
+    /// <summary>
+    ///     Decides whether a folder that a change is about to create is refused as a proposed name by the native name
+    ///     contract.
+    /// </summary>
+    /// <param name="names">The names of the folders to be created, from the first.</param>
+    /// <returns>The fault of the first name that violates the contract; <see cref="PathFault.None"/> otherwise.</returns>
+    private PathFault ProposedFolderNameFault(IEnumerable<string> names)
+    {
+        foreach (var name in names)
+        {
+            var fault = NativeComponent.Check(name, Roots.Rules, NameUse.New);
+            if (fault != PathFault.None)
+            {
+                return fault;
+            }
+        }
+
+        return PathFault.None;
     }
 
     /// <summary>
@@ -491,7 +530,7 @@ internal sealed class ParentWalker
 
         var current = start.Handle;
         var reduced = start.Decision.ReducedGuarantees;
-        var nameFault = FinalNameFault(name);
+        var nameFault = FinalNameFault(name, proposed: true);
         var notify = beforeCreate;
         try
         {
@@ -503,7 +542,13 @@ internal sealed class ParentWalker
                 var next = OpenFolder(resolved, root, prefix, input, inputTrailing: parents.Count + 1 - depth);
                 if (!next.Decision.IsAllowed && next.Decision.Fault == PathFault.NotFound)
                 {
-                    // The walk to here met no fault: the final-name rule comes before the first change
+                    // The walk to here met no fault: the name rule comes before the first change, for the final name and
+                    // for every folder about to be created (each is a proposed name that the create primitive checks)
+                    if (nameFault == PathFault.None)
+                    {
+                        nameFault = ProposedFolderNameFault(parents.Skip(depth - 1));
+                    }
+
                     if (nameFault != PathFault.None)
                     {
                         return ParentResult.Refused(PathDecision.Refuse(nameFault, input));

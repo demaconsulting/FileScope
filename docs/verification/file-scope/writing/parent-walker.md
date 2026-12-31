@@ -51,6 +51,14 @@ is checked), every refusal carries the expected fault, no folder is created outs
   - `ParentWalker_Reach_RootOutsideAndFinalNameHazards_Refused` - the root itself is `NotRegularFile`, a path outside
     the roots is `OutsideRoots` before any folder is created, and on Windows `f.txt.` is `InvalidName` and `CON` and
     `x/nul.txt` are `ReservedName` in the follow and within modes, with no folder created.
+  - `ParentWalker_Reach_ProposedName_CreatingRefusedLookupAllowed` (Windows) - a final name with a tab, a folder to be
+    created with a tab, and the same folder below a folder that is also missing are `InvalidName` when `createMissing`
+    is set, in every link mode, and nothing is created; the same final name is allowed when only looked up.
+  - `FileScope_ProposedName_ControlCharacter_InvalidNameByEveryCreateAndRenameForm` (Windows, system test) - every
+    create and rename form of the scope (`WriteAllText`, `WriteFile`, `Write`, `CreateNew`, `CreateOrReplace`,
+    `OpenWriteAtomic`, `CreateFolder`, `Move` with and without overwrite, and each `Try` form) refuses the name as the
+    final name and as a folder on the way, in every link mode: the `Try` form returns `InvalidName`, the other throws
+    a `PathException` with it, and nothing is created. Without the change the `Try` forms threw.
 - `FileScope-Writing-ParentWalker-Precedence` (decision C14, rule G7, the one order for every operation; the walker
   decides stages 1 to 3: the gates, the walk, and the final name; the rules of the name's entry, stage 4, are the
   caller's, after the reach):

@@ -720,14 +720,14 @@ internal sealed class PathWalker
 
         // A component of the real path that cannot be sent as it is (bytes that are not valid UTF-8 are reported as an
         // unpaired surrogate) is never looked up under another spelling: the entry's name is refused
-        foreach (var component in segments.Skip(root.RealSegments.Count))
+        var refusedComponent = segments.Skip(root.RealSegments.Count)
+            .Select(component => Evaluator.CheckName(component, input))
+            .FirstOrDefault(decision => !decision.IsAllowed);
+        if (!refusedComponent.IsAllowed && refusedComponent.Fault != PathFault.None)
         {
-            var componentDecision = Evaluator.CheckName(component, input);
-            if (!componentDecision.IsAllowed)
-            {
-                return componentDecision;
-            }
+            return refusedComponent;
         }
+
         var held = new List<FsHandle>();
         var reduced = false;
         try

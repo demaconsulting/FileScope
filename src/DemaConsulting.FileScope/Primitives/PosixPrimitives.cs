@@ -90,8 +90,8 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// <summary>The longest link target read, in bytes.</summary>
     private const int MaxLinkBytes = 4096;
 
-    /// <summary>The longest <c>d_name</c> of a directory entry on Linux or macOS, in bytes (macOS has the larger).</summary>
-    private const int MaxEntryNameBytes = 1024;
+    /// <summary>The size of the <c>d_name</c> field of a directory entry, in bytes (macOS has the larger).</summary>
+    private static int EntryNameCapacity => OperatingSystem.IsMacOS() ? 1024 : 256;
 
     /// <summary>The file-type mask of st_mode.</summary>
     private const int TypeMask = 0xF000;
@@ -353,7 +353,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
         {
             if (Rune.DecodeFromUtf8(bytes, out var rune, out var consumed) == OperationStatus.Done)
             {
-                builder.Append(rune.ToString());
+                builder.Append(rune);
                 bytes = bytes[consumed..];
             }
             else
@@ -381,23 +381,29 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     ///     Reads a NUL-terminated name from native memory (the <c>d_name</c> of a directory entry) and decodes it with
     ///     <see cref="DecodeName"/>.
     /// </summary>
+    /// <remarks>
+    ///     The capacity is checked before every byte is read, so a name without a terminator is refused after the last
+    ///     byte of the field and no byte beyond the field is ever read.
+    /// </remarks>
     /// <param name="pointer">The address of the first byte.</param>
+    /// <param name="capacity">The size of the field in bytes, including the terminator (the length of <c>d_name</c>).</param>
     /// <returns>The decoded name.</returns>
-    /// <exception cref="IOException">Thrown when no terminator is found within the longest <c>d_name</c>.</exception>
-    private static string ReadNativeName(nint pointer)
+    /// <exception cref="IOException">Thrown when no terminator is found within <paramref name="capacity"/> bytes.</exception>
+    internal static string ReadNativeName(nint pointer, int capacity)
     {
-        var length = 0;
-        while (Marshal.ReadByte(pointer, length) != 0)
+        for (var length = 0; length < capacity; length++)
         {
-            if (++length > MaxEntryNameBytes)
+            if (Marshal.ReadByte(pointer, length) != 0)
             {
-                throw new IOException("A directory entry name is not terminated.");
+                continue;
             }
+
+            var bytes = new byte[length];
+            Marshal.Copy(pointer, bytes, 0, length);
+            return DecodeName(bytes);
         }
 
-        var bytes = new byte[length];
-        Marshal.Copy(pointer, bytes, 0, length);
-        return DecodeName(bytes);
+        throw new IOException("A directory entry name is not terminated.");
     }
 
     /// <inheritdoc/>
@@ -493,7 +499,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
                 () => ReadDirectoryEntry(stream),
                 entry =>
                 {
-                    var name = ReadNativeName(entry + DirentNameOffset);
+                    var name = ReadNativeName(entry + DirentNameOffset, EntryNameCapacity);
                     return name is "." or ".." || name.Length == 0
                         ? null
                         : ClassifyEntry(folder, name, TypeOf(entry), FolderDevice);
@@ -1382,11 +1388,11 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     /// </summary>
     /// <param name="buffer">The buffer.</param>
     /// <param name="offset">The offset of the string.</param>
-    /// <returns>The string.</returns>
-    protected static string ReadString(byte[] buffer, int offset)
+    /// <returns>The string, or <see langword="null"/> when the buffer holds no terminator (a cut-off string is never used).</returns>
+    protected static string? ReadString(byte[] buffer, int offset)
     {
         var end = Array.IndexOf(buffer, (byte)0, offset);
-        return DecodeName(buffer.AsSpan(offset, (end < 0 ? buffer.Length : end) - offset));
+        return end < 0 ? null : DecodeName(buffer.AsSpan(offset, end - offset));
     }
 
     /// <summary>

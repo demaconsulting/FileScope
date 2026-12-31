@@ -311,7 +311,9 @@ internal sealed class AccessEvaluator
     ///     The refusal is the contract's fault: <see cref="PathFault.InvalidName"/>, or <see cref="PathFault.TooLong"/>
     ///     for the length rule. That includes a name that has no normalized form (on Linux and macOS an unpaired
     ///     surrogate, which is also how bytes that are not valid UTF-8 are listed): it is refused, never sent to the
-    ///     operating system and never matched as written.
+    ///     operating system and never matched as written. The name is checked as an existing one
+    ///     (<see cref="NameUse.Existing"/>); a name that a change creates is also checked as a proposed one where the
+    ///     reach decides on it (<c>ParentWalker</c>), so no create or rename primitive refuses a name the policy allowed.
     /// </remarks>
     /// <param name="name">The component. Must not be null.</param>
     /// <param name="input">The path as the caller wrote it.</param>

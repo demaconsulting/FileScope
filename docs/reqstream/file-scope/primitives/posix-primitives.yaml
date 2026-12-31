@@ -317,13 +317,18 @@ sections:
                   On Linux and macOS the PosixPrimitives unit shall decode a name or path the file system returns without
                   substituting any character: valid UTF-8 as it is, and each byte of an invalid sequence as the unpaired
                   surrogate U+DC00 plus the byte, so that such a name has no normalized form, is matched by no pattern,
-                  and is refused when it is sent back to the kernel; and shall read a link target of at most
+                  and is refused when it is sent back to the kernel; shall read the name of a directory entry only within
+                  the size of its field and refuse a field without a terminator (and read no other cut-off string, such as
+                  a path the system reports, as if it were whole); and shall read a link target of at most
                   4,096 bytes whole and report a longer one as an I/O error instead of a truncated target.
                 justification: |
                   A decoder that replaces invalid bytes with U+FFFD lists an entry under a name it does not have, which
                   the kernel cannot find (finding C3 of decision A1);
-                  readlinkat truncates silently, and a truncated target is another path.
+                  readlinkat truncates silently, and a truncated target is another path. A scan for a terminator that
+                  tests the byte before the bound reads one byte past a field that has none.
                 tests:
                   - PosixPrimitives_DecodeName_ValidAndInvalidUtf8_EachInvalidByteEscapedNeverReplaced
+                  - PosixPrimitives_ReadNativeName_FieldWithoutTerminator_RefusedWithoutReadingPastTheField
                   - "ubuntu@PosixPrimitives_ListNames_InvalidUtf8Name_ListedAsUnpairedSurrogateAndNeverSentBack"
-                  - "ubuntu@PosixPrimitives_ReadLink_LongTarget_ReadWhole"
+                  - "ubuntu@PosixPrimitives_ReadLink_LongestTargetOfPlatform_ReadWhole"
+                  - "macos@PosixPrimitives_ReadLink_LongestTargetOfPlatform_ReadWhole"

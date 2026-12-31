@@ -76,12 +76,20 @@ sections:
                 title: >-
                   The ParentWalker unit shall refuse a target that is a root or a volume root with the NotRegularFile
                   fault and, under Windows rules, a final name that ends with a dot or a space with the InvalidName
-                  fault and a reserved device name with the ReservedName fault.
+                  fault and a reserved device name with the ReservedName fault, and shall check a name that the change
+                  creates (the final name of a reach that may create it, and every folder it is about to create) as a
+                  proposed name against the native name contract, refusing a violation with the contract's fault before
+                  anything is created.
                 justification: |
                   Windows strips a trailing dot or space and opens a device for a reserved name, so the change would
-                  reach another entry than the one decided on.
+                  reach another entry than the one decided on. The create and rename primitives refuse a proposed name
+                  that an existing entry may have (a control character on Windows), so the policy decides it first: the
+                  operation then returns a decision, and a Try form never throws because a primitive refused a name that
+                  the policy had allowed.
                 tests:
                   - ParentWalker_Reach_RootOutsideAndFinalNameHazards_Refused
+                  - ParentWalker_Reach_ProposedName_CreatingRefusedLookupAllowed
+                  - FileScope_ProposedName_ControlCharacter_InvalidNameByEveryCreateAndRenameForm
 
               - id: FileScope-Writing-ParentWalker-RefuseReduced
                 title: >-

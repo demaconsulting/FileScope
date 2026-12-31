@@ -365,7 +365,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         var result = _x64 ? MacNative.FStatFsInode64((int)fd, buffer) : MacNative.FStatFs((int)fd, buffer);
         return result == 0
             ? ClassifyFileSystem(
-                ReadString(buffer[..(FsTypeNameOffset + 16)], FsTypeNameOffset),
+                ReadString(buffer[..(FsTypeNameOffset + 16)], FsTypeNameOffset) ?? string.Empty,
                 BitConverter.ToUInt32(buffer, FsFlagsOffset),
                 BitConverter.ToUInt32(buffer, FsFlagsExtOffset))
             : FileSystemLocality.Unknown;
@@ -408,7 +408,7 @@ internal sealed partial class MacPrimitives : PosixPrimitives
         // report it only when it still names this very file (same device and inode, without following a link in any
         // component, since a folder swapped for a link would otherwise confirm a stale name)
         var path = ReadString(buffer, VnodePathOffset);
-        return NamesSameFile(path, fd) ? path : null;
+        return path is not null && NamesSameFile(path, fd) ? path : null;
     }
 
     /// <inheritdoc/>

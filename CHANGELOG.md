@@ -84,7 +84,11 @@ excluding `.git` belongs to the consumer, for example AgentKit.
   unpaired surrogate is a legal NTFS name and is sent as it is), or is longer than 255 UTF-16 code units (Windows) or
   255 UTF-8 bytes (Linux and macOS) is refused with `InvalidName` or `TooLong`, in every link mode, by the non-throwing
   and the throwing forms alike. A proposed Windows name (to be created, or the destination of a rename) may not end with
-  a dot or space or hold a control character, which Win32 path handling would have rewritten. **No `PathFault`, flag,
+  a dot or space or hold a control character, which Win32 path handling would have rewritten; the policy decides that
+  with the reach of the change, before anything is created, so every create and rename form (each `Try` form
+  included) returns the decision and none throws from the primitive. The directory-entry name reader checks the size of
+  the field before each byte it reads, and a path or file-system name the system reports without a terminator is not
+  used. **No `PathFault`, flag,
   or public member is new.** Related fixes in the same pass: the length and offset fields of a Windows listing record
   and reparse buffer are bounded by the bytes the system returned, and the code units of a name or link target are
   copied as they are; on
