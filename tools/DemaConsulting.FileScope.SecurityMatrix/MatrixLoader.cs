@@ -132,7 +132,8 @@ internal static class MatrixLoader
         // One entry for each open collection: the keys seen so far of a mapping, or null for a sequence
         var open = new Stack<HashSet<string>?>();
         var expectKey = new Stack<bool>();
-        var parser = new Parser(new StringReader(text));
+        using var reader = new StringReader(text);
+        var parser = new Parser(reader);
         while (parser.MoveNext())
         {
             if (parser.Current is MappingEnd or SequenceEnd)
