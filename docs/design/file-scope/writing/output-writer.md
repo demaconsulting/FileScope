@@ -314,8 +314,9 @@ window is `Exists` and never followed or replaced.
 1. `Reach` without creating folders (and `refuseReduced`); a refusal is returned.
 2. Open the final name relative to the parent handle with
    `PathWalker.OpenChild(folder, parent.Root, parent.Requested, name, OpenIntent.DeleteFile, path, requestedFromListing:
-   false)`, which decides on the opened handle exactly as a walk to it would (kind, locality, mount, settled-name
-   confirmation, real path under a root, hard links, and in the block mode the spelling). A link is refused with
+   false)`, which decides on the opened handle exactly as a walk to it would (the name contract, locality, mount,
+   settled-name confirmation, kind, real path under a root, hard links, and in the block mode the spelling). A link is
+   refused with
    `LinkRefused`, the path itself as its `LinkPath`, and the hint above; a folder, also one another handle holds without
    delete sharing (such as a nested root reached through another spelling), is refused with `NotRegularFile`; every
    other refusal (`NotFound`, `HardLinkRefused`, `OutsideRoots`, `NetworkRefused`, `MountCrossing`, `ShortName`,
@@ -356,12 +357,15 @@ given, never whether an operation is allowed.** This unit carries it for every o
 1. **Gates** and
 2. **the walk**, decided by `Reach`, `ReachGated`, or `ReachWriteTarget` (a refused folder on the way, a file root, a
    reduction the caller cannot report);
-3. **the final name of a change**, decided in the reach: the Windows name rules, then a link at the name
+3. **the final name of a change**, decided in the reach: the native name contract for a name that the change creates,
+   then the Windows name rules, then the contract of each folder still to be created, then a link at the name
    (`ReachWriteTarget`);
 4. **the rules of the name's entry**, from its metadata, in this order: a missing name (`NotFound`) and a folder or
    special file where a file is meant (`NotRegularFile`); then `AccessEvaluator.CheckNameEntry` (`LinkRefused` at
    `Block` for a link the operation acts on as a name, then `HardLinkRefused` in the contained modes unless
    `AllowHardLinks`: `Delete`, `DeleteIf`, `Move` source and existing destination, and in `InspectDestination` a write);
+   `DeleteIf` and `DeleteEmptyFolder` never remove a link and refuse it at every level, not only at `Block` (`DeleteIf`
+   where it opens the name without following it, `DeleteEmptyFolder` in the primitive that removes the name);
    then `AccessEvaluator.CheckRootEntry` (decision C16: `Denied` for the file of a file root). `Delete` reads the name
    once after the walk; `DeleteIf` decides the root rule on the opened entry, after the open decision and before the
    predicate runs; a replacing write decides the name rules and then the root rule in `InspectDestination`, before any

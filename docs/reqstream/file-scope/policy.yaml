@@ -525,14 +525,15 @@ sections:
           - id: FileScope-Policy-FaultPrecedence
             title: >-
               The Policy subsystem shall decide the gates of any operation before it walks anything (the text of the
-              path, which includes an alternate data stream, and at the contained levels a short name, a trailing dot
-              or space, a network form and a path outside the roots; then, for a change, a read-only scope and a file
-              root with the Denied fault), report the first fault met on the walk, where each opened entry is decided
-              in a fixed order that ends with the hard-link rule, then decide the final name of a change (the native
-              name contract, the Windows name rules, a link at the name), then the rules of the
-              name's entry (a missing name or a kind that does not fit, a link, a hard-linked name, and the roots by
-              identity), and keep Check, which walks nothing, to the gates; a move decides the name rules of both of its
-              ends before a missing source.
+              path, which includes an alternate data stream and, in every mode, the native name contract, and at the
+              contained levels a short name, a trailing dot or space, a network form and a path outside the roots; then,
+              for a change, a read-only scope and a file root with the Denied fault), report the first fault met on the
+              walk, where every name it opens first meets the native name contract and each opened entry is decided in a
+              fixed order that ends with the hard-link rule, then decide the final name of a change (the native name
+              contract for a name that the change creates, the Windows name rules, a link at the name), then the rules
+              of the name's entry (a missing name or a kind that does not fit, a link, a hard-linked name, and the roots
+              by identity), and keep Check, which walks nothing, to the gates; a move decides the name rules of both of
+              its ends before a missing source.
             justification: |
               Decomposes FileScope-System-FaultPrecedence (FileScope issue 55; decision C14, rule G7). A gate needs no
               file system, so a refused scope or root is reported whatever the path holds, and the rules of a name are

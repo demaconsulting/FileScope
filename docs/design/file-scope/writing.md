@@ -76,7 +76,8 @@ their parent opened the same way. When `refuseReduced` is set (by the throwing f
 report a reduced guarantee), a folder reached with reduced guarantees is refused with `NetworkRefused` as soon as it is
 reached, before any folder is created inside it, and the change that `OutputWriter` would make next is not made. The
 order of the decisions is fixed (decision C14, rule G7: the canonical list is in the design's *Introduction* and is
-copied into the Policy design's *Fault Precedence*): the gates (a file root, and with `refuseReduced` a root that runs
+copied into the Policy design's *Fault Precedence*): the gates (the text of the path, with the native name contract of
+every component, a file root, and with `refuseReduced` a root that runs
 with reduced guarantees) before any folder is opened, then the first fault of the walk, then the rules of the final name
 (so a refused folder on
 the way is reported before a reserved name, and no folder is created for a refused name), then the rules of the name's
@@ -91,9 +92,11 @@ operation with two paths (`Move`) decides the gates of both first
 `WriteFile(path, content)`:
 
 1. Reach the parent with `createMissing`, in the fixed fault order of decision C14 (*Fault Precedence*, rule G7): the
-   gates (a file root; with `refuseReduced` a root that runs with reduced guarantees), then the walk, whose first fault
+   gates (the text of the path, a file root; with `refuseReduced` a root that runs with reduced guarantees), then the
+   walk, whose first fault
    wins, and
-   only then the final name: a trailing dot or space is refused with `InvalidName` and, on Windows, a reserved device
+   only then the final name: the name that the write creates must satisfy the native name contract (`InvalidName`,
+   `TooLong`), a trailing dot or space is refused with `InvalidName` and, on Windows, a reserved device
    name with `ReservedName`, because Windows would otherwise write a different file or a device; no folder is created
    for a name that is refused. When the final name is a link in a contained scope, the link mode decides here
    (decision C13): Block refuses it with `LinkRefused`, and

@@ -1091,17 +1091,22 @@ sections:
         title: >-
           When an operation of any kind (a read, a listing, a write, an exclusive creation, a folder creation, a
           deletion of any kind, or a move) meets more than one fault, the library shall report the first in one fixed
-          order, which decides only which reason is given and never whether the operation is allowed: (1) the gates,
-          decided before any folder is opened (the text of the path, with an alternate data stream, and at the
-          contained levels a short name, a name that ends in a dot or a space, a network form, and a path outside every
-          root; then a read-only scope and a file root for a change, both Denied; then the file-system class of the root
-          when the caller cannot report a reduction), for both paths of a move before either is walked; (2) the walk
-          from the root, one folder at a time, the first fault winning, where each opened entry is decided in the
-          order kind, locality, a removed name, the real path under a root, the hard-link rule of a read, and the
-          spelling of the real path; (3) the final name of a change, which is not opened: the native name contract and
-          the Windows name rules, then a link at the name; (4) the
-          rules of the name's entry, from its metadata: a missing name and a kind that does not fit, a link the
-          operation acts on as a name, a hard-linked name, and then the roots by identity (decision C16); and (5) the
+          order (rule G7), which decides only which reason is given and never whether the operation is allowed: (1) the
+          gates, decided before any folder is opened (the text of the path, with an alternate data stream and, in every
+          mode, the native name contract, and at the contained levels a short name, a name that ends in a dot or a
+          space, a network form, and a path outside every root; then a read-only scope and a file root for a change,
+          both Denied; then the file-system class of the root when the caller cannot report a reduction), for both paths
+          of a move before either is walked; (2) the walk from the root, one folder at a time, the first fault winning,
+          where every name it opens or looks up first meets the native name contract (a written name, a listed name, or
+          a name from a link target), then the open reports a link the level refuses or a missing folder, and each
+          opened entry is decided in the order locality, mount crossing, confirmation, kind, a removed name, the real
+          path under a root, the hard-link rule of a read, and the spelling of the real path; (3) the final name of a
+          change, which is not opened: the native name contract for a name that the change creates, then under the
+          Windows rules a trailing dot or space and a reserved device name, then the native name contract of each folder
+          still to be created, and then a link at the name; (4) the rules of the name's entry, from its metadata: a
+          missing name and a kind that does not fit, a link the operation acts on as a name (at the block level for a
+          deletion, a move, and the top name of a tree deletion; at every level for a conditional deletion and for the
+          deletion of an empty folder), a hard-linked name, and then the roots by identity (decision C16); and (5) the
           operation's own checks (Exists, NotEmpty, for a move the mounts, the roots, a folder moved into itself, and
           the existing destination, and for a tree deletion, at the block level, the scan for a link). A move reads
           both names before it decides on either, so it is the one exception: the name rules of its two ends come

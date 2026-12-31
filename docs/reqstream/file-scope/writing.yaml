@@ -264,10 +264,11 @@ sections:
           - id: FileScope-Writing-FaultPrecedence
             title: >-
               The Writing subsystem shall report the faults of one change in the fixed order of rule G7: the gates before
-              any folder is opened (a file root, and the file-system class of the root when the caller cannot report a
-              reduction), then the first fault of the walk from the root, then
-              the rules of the final name (the native name contract, a reserved device name under Windows rules, and a
-              link at the name), then the rules of the name's
+              any folder is opened (the text of the path with the native name contract in every mode, a file root, and the
+              file-system class of the root when the caller cannot report a reduction), then the first fault of the walk
+              from the root, then the rules of the final name (for a name that the change creates the native name
+              contract, then under Windows rules a trailing dot or space and a reserved device name, and then a link at
+              the name), then the rules of the name's
               entry (a missing name or a kind that does not fit, a link the operation acts on as a name, a hard-linked
               name, and then the roots by identity), then the operation's own check (Exists for an exclusive creation,
               NotEmpty, and for a tree deletion, at the block level, the scan for a link); a move applies

@@ -152,13 +152,15 @@ sections:
 
               - id: FileScope-Writing-ParentWalker-Precedence
                 title: >-
-                  The ParentWalker unit shall decide a reach in a fixed order (rule G7): the lexical decision, then the
+                  The ParentWalker unit shall decide a reach in a fixed order (rule G7): the lexical decision (which
+                  includes the native name contract of every component), then the
                   gates before any folder is opened (a file root with the Denied fault and, when asked, a root that runs
                   with reduced guarantees with the NetworkRefused fault), then the walk, in which the first fault wins (a
                   reduced folder met on the way, when asked, is refused as soon as it is reached), and only then the
                   final-name
-                  rules (the native name contract, under Windows rules a trailing dot or space and a reserved device name,
-                  then a link at the name), before the first folder is created; the rules
+                  rules (for a name that the change creates the native name contract, under Windows rules a trailing
+                  dot or space and a reserved device name, then the native name contract of each folder still to be
+                  created, and a link at the name), before the first folder is created; the rules
                   of the name's entry, from its metadata, are the caller's, after the reach.
                 justification: |
                   Decomposes FileScope-Writing-FaultPrecedence. The file-system class of a root is known before a path is

@@ -471,27 +471,30 @@ safety only, and report their outcome counts.
   is unchanged.
 - **FaultPrecedence** (decision C14, rule G7, the one order for every operation; needs no privilege). The order that the
   scenarios below pin, from `docs/design/introduction.md` (C14, *Fault Precedence*), is: **1. Gates** (no folder is
-  opened; a move decides the gates of both paths before it walks either): the text of the path, a read-only scope and a
-  file root for a change (`Denied`), then the file-system class of the root when the caller cannot report a reduction;
-  **2. the walk**, one folder at a time, the first fault winning: at each name a link refused by the level, a mount
-  crossing, a missing folder, and on each opened entry the kind, locality, a removed name, the real path under a root,
-  the hard-link rule of a read, and the spelling at Block; **3. the final name of a change**: the native name contract
-  (`InvalidName`, `TooLong`) and the Windows name rules, then a link at the name; **4. the rules of the name's entry**,
-  from its metadata: a missing name and a kind that does not fit, a link the operation acts on as a name, a hard-linked
-  name, and then the roots by identity (C16); **5. the operation's own checks** (`Exists`, `NotEmpty`, for a move the
-  mounts, the roots, a folder moved into itself, and an existing destination, and for `DeleteTree` at Block the scan
-  for a link). The one exception: `Move` reads both names before it decides on either, so the name rules of both ends
-  come before a missing source. The order decides only which reason is given, never whether an operation is allowed.
-  `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder link to the outside and a hard-linked
-  name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for a path outside the roots, from the
-  text of the path), a link on the way is the link's fault (`OutsideRoots` at Within, `LinkRefused` at Block) before the
-  hard-linked name beyond it, the hard-linked name is `HardLinkRefused` when the walk is clean, an exclusive creation
-  reports the walk's fault before `Exists` and `Exists` otherwise; on Windows a reserved device name behind a link on
-  the way is the link's fault and `ReservedName` alone. Without the change (the reserved-name part) the test fails on
-  Windows. For a move, `FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks` pins the same order for two paths (see
-  *MoveFaultOrder*); `FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules` pins it for `Delete` (see
-  *DeleteEntry*); `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` pins it for `DeleteTree` (see
-  *DeleteTree*).
+  opened; a move decides the gates of both paths before it walks either): the text of the path, including the native
+  name contract in every mode, a read-only scope and a file root for a change (`Denied`), then the file-system class of
+  the root when the caller cannot report a reduction; **2. the walk**, one folder at a time, the first fault winning:
+  every name it opens or looks up first meets the native name contract (written, listed, or from a link target), then a
+  link refused by the level or a missing folder, and on each opened entry locality, a mount crossing, the confirmation
+  of the entry, the kind, a removed name, the real path under a root, the hard-link rule of a read, and the spelling at
+  Block; **3. the final name of a change**: for a name that the change creates the native name contract (`InvalidName`,
+  `TooLong`), then under Windows rules a trailing dot or space and a reserved device name, then a link at the name; **4.
+  the rules of the name's entry**, from its metadata: a missing name and a kind that does not fit, a link the operation
+  acts on as a name (at Block for `Delete`, `Move`, and the top name of `DeleteTree`; at every level for `DeleteIf` and
+  `DeleteEmptyFolder`), a hard-linked name, and then the roots by identity (C16); **5. the operation's own checks**
+  (`Exists`, `NotEmpty`, for a move the mounts, the roots, a folder moved into itself, and an existing destination, and
+  for `DeleteTree` at Block the scan for a link). The one exception: `Move` reads both names before it decides on
+  either, so the name rules of both ends come before a missing source. The order decides only which reason is given,
+  never whether an operation is allowed. `FileScope_WriteFaults_SeveralAtOnce_FirstInFixedOrderReported` - with a folder
+  link to the outside and a hard-linked name, a read-only scope reports `Denied` before the walk (and `OutsideRoots` for
+  a path outside the roots, from the text of the path), a link on the way is the link's fault (`OutsideRoots` at Within,
+  `LinkRefused` at Block) before the hard-linked name beyond it, the hard-linked name is `HardLinkRefused` when the walk
+  is clean, an exclusive creation reports the walk's fault before `Exists` and `Exists` otherwise; on Windows a reserved
+  device name behind a link on the way is the link's fault and `ReservedName` alone. Without the change (the
+  reserved-name part) the test fails on Windows. For a move, `FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks`
+  pins the same order for two paths (see *MoveFaultOrder*);
+  `FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules` pins it for `Delete` (see *DeleteEntry*);
+  `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` pins it for `DeleteTree` (see *DeleteTree*).
 - **CreateNew**: `FileScope_CreateNew_NewAndExistingName_CreatedOrExists` - in every link mode a new file is created and
   written through the returned stream, and an existing name is refused with `Exists` and left unchanged.
 - **DeleteEntry** and **DeleteNameRules** (decision C14, rules G1 and G2; the symbolic-link test is skipped without the

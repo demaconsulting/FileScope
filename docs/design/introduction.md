@@ -486,33 +486,42 @@ operation is allowed.**
 
 1. **Gates** (no folder is opened; `Move` decides the gates of both paths before it walks either):
    1. the text of the path: an unsupported form (device, drive-relative, root-relative, and so on) and an alternate
-      data stream (`AlternateStream`); at the contained levels a short (8.3) name (`ShortName`), a trailing dot or
-      space under Windows rules (`InvalidName`), a network form (`NetworkRefused`) and a path outside every root
+      data stream (`AlternateStream`); a component that breaks the native name contract, in every mode
+      (`InvalidName`, `TooLong`); at the contained levels a short (8.3) name (`ShortName`), a trailing dot or space
+      under Windows rules (`InvalidName`), a network form (`NetworkRefused`) and a path outside every root
       (`OutsideRoots`);
    2. the scope for a change: a read-only scope and a file root (`Denied`);
    3. the file-system class of the root, when the caller cannot report a reduction (`NetworkRefused`).
-2. **The walk**, one folder at a time; the first fault wins. At each name: a link refused by the level (`LinkRefused`
-   at `Block`, `OutsideRoots` at `Within` for a target outside the roots, the link limit); a mount crossing
-   (`MountCrossing`); a missing folder (`NotFound`). On every opened entry, in this order (`CheckOpened`): kind, and a
-   file root's file by identity (`NotRegularFile`, `OutsideRoots`); locality (`NetworkRefused`); a removed name or no
-   real path (`Changed`); the real path under a root (`OutsideRoots`); the hard-link rule for entries that are read
-   (`HardLinkRefused`); at `Block` the spelling of the real path (`ShortName`, `Changed`). When the caller cannot
-   report a reduction, a reduced walk is refused (`NetworkRefused`) once the walk ends.
+2. **The walk**, one folder at a time; the first fault wins. Every name that the walk opens or looks up first meets the
+   native name contract (`InvalidName`, `TooLong`), whether it was written, was listed, or came from a link target.
+   Opening it then reports a link refused by the level (`LinkRefused` at `Block`; at `Within` the target is walked,
+   with `OutsideRoots` for a target outside the roots, and the link limit) or a missing folder (`NotFound`). On every
+   entry that was opened, in this order: at the contained levels, locality (`NetworkRefused`), a mount crossing
+   (`MountCrossing`) and the confirmation of the entry (`Changed`; where the decision relies on a link count of one,
+   the confirmation also reads the entry's real path, whose components meet the native name contract, and a folder on
+   that path can be `NetworkRefused` or `MountCrossing`); then kind, and a file root's file by identity
+   (`NotRegularFile`, `OutsideRoots`); at the contained levels a removed name or no real path (`Changed`), the real
+   path under a root (`OutsideRoots`) and the hard-link rule for entries that are read (`HardLinkRefused`); at `Block`
+   the spelling of the real path (`ShortName`, `Changed`). When the caller cannot report a reduction, a reduced walk
+   is refused (`NetworkRefused`) once the walk ends.
 3. **The final name of a change** (the name is not opened, so it is decided from the held folder):
-   1. the name rules on the name's text, also a name that came from a link target: the native name contract
-      (`InvalidName`, `TooLong`), and under Windows rules trailing dot or space (`InvalidName`) and a reserved device
-      name (`ReservedName`);
+   1. the name rules on the name's text, also a name that came from a link target, in this order: for a name that the
+      change creates (a created or replaced file, a created folder, the destination of a move) the native name
+      contract (`InvalidName`, `TooLong`); under Windows rules a trailing dot or space (`InvalidName`); under Windows
+      rules a reserved device name (`ReservedName`); then the native name contract for each folder that the change
+      still has to create on the way, from the first;
    2. a link at the name: `LinkRefused` at `Block`; at `Within` the target is walked (steps 2 and 3 again for the
       target's folder and name); at `Follow` the name is replaced.
 4. **The rules of the name's entry**, from its metadata, in this order: a missing name (`NotFound`) and a folder or
    other kind where a file is meant (`NotRegularFile`); a link at the name that the operation acts on as a name
-   (`LinkRefused` at `Block`: `Delete`, `DeleteIf`, `Move`, the top name of `DeleteTree`); a hard-linked file
-   (`HardLinkRefused`, in the contained modes unless `AllowHardLinks`: a write, `Delete`, `DeleteIf`, `Move` source
-   and existing destination, the top name of `DeleteTree`); then **roots, decision C16, by identity**: the file of a
-   file root is `Denied`, a root or a folder that holds one is `NotRegularFile`.
-5. **The operation's own checks**: `Exists` (`CreateNew`, `CreateFolder` over a file); `NotEmpty`; for `Move`, in
-   this order, two folders on different mounts (`MountCrossing`), the roots of the source and of the destination
-   (C16), a folder that is another mount point, a folder moved into itself (`Unsupported`), an existing destination
+   (`LinkRefused`: at `Block` for `Delete`, `Move` and the top name of `DeleteTree`; at every level for `DeleteIf` and
+   `DeleteEmptyFolder`, which never remove a link); a hard-linked file (`HardLinkRefused`, in the contained modes
+   unless `AllowHardLinks`: a write, `Delete`, `DeleteIf`, `Move` source and existing destination, the top name of
+   `DeleteTree`); then **roots, decision C16, by identity**: the file of a file root is `Denied`, a root or a folder
+   that holds one is `NotRegularFile`.
+5. **The operation's own checks**: `Exists` (`CreateNew`, `CreateFolder` over a file); `NotEmpty`; for `Move`, in this
+   order, two folders on different mounts (`MountCrossing`), the roots of the source and of the destination (C16), a
+   folder that is another mount point, a folder moved into itself (`Unsupported`), an existing destination
    (`Exists`); `DeleteTree` scans after the root rule and before the first removal, at `Block`, for a link (decision
    C18, `LinkRefused`; a folder that cannot be entered is `MountCrossing` or `Changed`).
 
@@ -527,12 +536,14 @@ beyond it is the walk's link fault; a link whose target is hard-linked is `LinkR
 not `Exists`; the hard-linked file at the top name of `DeleteTree` is `HardLinkRefused` before it is `Denied` as the
 file of a file root.
 
-Where the order is implemented: the gates and the walk are `PathWalker` (`CheckPath`, `CheckWritten`) and
-`AccessEvaluator.CheckOpened`; the final name is decided by `ParentWalker` (`ReachGated`, `ReachWriteTarget`); the
-name's entry is decided by `AccessEvaluator.CheckNameEntry` and then `CheckRootEntry`, in this order for every
-operation including the top name of `DeleteTree`; the operation's own checks are in `OutputWriter` and `TreeDeleter`.
-The text of the path is decided before the read-only gate, as it always was: a read-only scope reports a path outside
-the roots as `OutsideRoots`.
+Where the order is implemented: the gates are `PathWalker.CheckPath` with `AccessEvaluator.CheckWritten`, which decides
+the native name contract of every component before any contained rule; the walk is `PathWalker`, which meets every name
+with `AccessEvaluator.CheckName` before it is opened, decides locality, mount, and confirmation of an opened entry, and
+then calls `AccessEvaluator.CheckOpened`; the final name is decided by `ParentWalker` (`ReachGated`, `ReachWriteTarget`,
+`FinalNameFault`); the name's entry is decided by `AccessEvaluator.CheckNameEntry` and then `CheckRootEntry`, in this
+order for every operation including the top name of `DeleteTree`; the operation's own checks are in `OutputWriter` and
+`TreeDeleter`. The text of the path is decided before the read-only gate, as it always was: a read-only scope reports a
+path outside the roots as `OutsideRoots`.
 
 ### C15 - Creating a Folder and Moving a Name
 

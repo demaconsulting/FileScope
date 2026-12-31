@@ -47,14 +47,15 @@ gates of both paths before it walks either (see below):
    `PathWalker.OpenFollowing` by path in the follow mode. The first fault of the walk is the result. A parent that was
    reached is checked for a reduction the caller cannot report (step 7), then the final name is checked (step 5), and
    the result is returned with its decision, which carries the reduced-guarantee marker of the walk.
-5. **The final-name rule**, after the walk and before any change: under Windows rules a trailing dot or space is
-   `InvalidName` and a reserved device name (`PortableName.IsReserved`) is `ReservedName`, because Windows would strip
-   the dot or open a device. A name that the change creates (the final name when `createMissing` is set, as in every
-   write and in the destination of a move, and every folder that step 6 is about to create) is also a proposed name
-   (`NativeComponent.Check` with `NameUse.New`): the create and rename primitives refuse a name that only an existing
-   entry may have (a control character on Windows), so the policy decides it first and the operation returns a
-   decision instead of throwing from the primitive. A refused folder on the way is therefore reported before a name
-   rule, and no folder is created for a name that is refused.
+5. **The final-name rules**, after the walk and before any change, in this order. A name that the change creates (the
+   final name when `createMissing` is set, as in every write and in the destination of a move) is first a proposed
+   name (`NativeComponent.Check` with `NameUse.New`, `InvalidName` or `TooLong`): the create and rename primitives
+   refuse a name that only an existing entry may have (a control character on Windows), so the policy decides it first
+   and the operation returns a decision instead of throwing from the primitive. Then, under Windows rules, a trailing
+   dot or space is `InvalidName` and a reserved device name (`PortableName.IsReserved`) is `ReservedName`, because
+   Windows would strip the dot or open a device. Last, every folder that step 6 is about to create is checked as a
+   proposed name too. A refused folder on the way is therefore reported before a name rule, and no folder is created
+   for a name that is refused. (`FinalNameFault` decides the first three; `ProposedFolderNameFault` the last.)
 6. When the parent is `NotFound` and `createMissing` is set, reach the folders one at a time from the start (the root,
    or the volume root): each missing folder is created with `CreateFolder` relative to the verified handle of its parent
    and then opened again through the walker, so whatever has the name by then is decided under the link mode (a link
@@ -76,7 +77,8 @@ gates of both paths before it walks either (see below):
 **Fault order.** The order of `Reach` is the canonical G7 of the design's *Introduction* (decision C14, *Fault
 Precedence*; the one-line form: gates, the walk, the final name's text, the name's entry, the operation's own
 checks; the reported fault is the first in that order, and the order decides only which reason is given). `Gate` is its
-step 1; the walk of step 4 is its step 2; step 5 of `Reach` is its step 3.1 (the Windows name rules, before the name's
+step 1 (and `PathWalker.CheckPath` decides the native name contract of every component in it, before any contained
+rule); the walk of step 4 is its step 2; step 5 of `Reach` is its step 3.1 (the name rules, before the name's
 metadata is read); a link at the final name (3.2) is decided by `ReachWriteTarget`
 below, after it; the name's entry and the roots (step 4 of the canonical list) are decided by the caller after the
 reach (`AccessEvaluator.CheckNameEntry`, then `CheckRootEntry`).
@@ -122,9 +124,10 @@ replaces, following the scope's link mode when the final name is a link:
    file of a file root, `NotRegularFile`, `NotFound`, or the 40-link `LinkRefused` otherwise). The link's own folder is
    released, so the caller owns exactly one folder. No folder is created from a link's text: `createMissing` applies
    only to step 1.
-4. The target's name comes from untrusted link text, so it must pass the same lexical rule as a written final name (step
-   5 of `Reach`: a trailing dot or space is `InvalidName`, a reserved device name `ReservedName`, under the Windows
-   rules), and with `refuseReduced` a result that ran with reduced guarantees (the link's folder or the target walk) is
+4. The target's name comes from untrusted link text, so it must pass the same rules as a written final name (step 5
+   of `Reach`: as a proposed name the native name contract first, then a trailing dot or space `InvalidName` and a
+   reserved device name `ReservedName`, under the Windows rules), and with `refuseReduced` a result that ran with
+   reduced guarantees (the link's folder or the target walk) is
    refused with `RefuseUnreported` before any change; a reduction that the caller cannot report, met on the walk, comes
    first, then the name rule, as for a written path.
 5. Return a `ParentResult` for the target with the `Root` it was reached under and `ViaLink` set (so a caller such as
