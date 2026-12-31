@@ -123,6 +123,15 @@ reference in the package's `api/` folder documents the members.
   hard-linked name needs `AllowHardLinks`, a root, a folder that holds a root, and the file of a file root are refused
   by identity, a folder never replaces and is never replaced, and a move between mounted file systems is
   `MountCrossing` and never copies
+- **FS-FEAT-045**: Deny patterns (0.4.0, unreleased): `ScopeOptions.DenyPatterns` withholds parts of a root from a
+  contained scope (`within` and `block`): a path that a pattern matches, or that lies below a folder that matches, is
+  refused with `Denied` for reads, metadata, listings, globs, writes, creations, deletions, and both ends of a move,
+  decided on the real path of the opened entry and never on the spelling written, ignoring case; a pattern can only
+  refuse, the root is never denied, patterns at `follow` are refused with `InvalidOption` and a pattern that could never
+  match with `InvalidPattern` when the scope is created, a denied name is `Denied` whether or not it exists, a move
+  of a folder and a tree deletion are refused when its content is, or after the move would be, denied (nothing is
+  deleted), and a listing or a glob reports each denied entry as a `Refused` diagnostic with `Denied`
+  (`ScopedListing.Diagnostics`) instead of omitting it silently (threat model R21 and R34)
 
 ## Planned, Not Yet Features
 
@@ -130,10 +139,8 @@ The items below are in the approved design but are **not provided** by the curre
 identifier and no tool may cite them as a guarantee. They are additive and are added in later releases without changing
 the existing API:
 
-- Deny patterns (`ScopeOptions.DenyPatterns`): excluding a subtree such as `.git` from a root. Until then, FileScope
-  cannot keep a caller out of part of a root.
 - In-place rewriting with change detection (`Scope.ReplaceInPlace`). Until then, no operation notices that a file
   changed between a tool's read and its write.
 - Configuration discovery (`ConfigLocator`) and environment variable expansion (`VariableExpander`).
 
-The threat model (residual risks R21 and R22) states what these gaps mean for a host or a tool.
+The threat model (residual risk R22) states what the first gap means for a host or a tool.

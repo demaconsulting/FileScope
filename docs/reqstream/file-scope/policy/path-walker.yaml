@@ -385,3 +385,29 @@ sections:
                   - "windows@PathWalker_TryOpen_FileRootShortNameAlternateStreamTrailingDot_RefusedOnWindows"
                   - PathWalker_TryOpen_FileRoot_NeverExposesParentFolder
                   - PathWalker_TryOpen_FileRoot_SeededHostilePaths_AllowedOnlyWhenExactlyTheFile
+
+              - id: FileScope-Policy-PathWalker-DenyReal
+                title: >-
+                  In the contained modes the PathWalker unit shall refuse with the Denied fault, for every intent, a path
+                  walk, and a name opened relative to a held folder (a listed child, a stale-temporary candidate), whose
+                  opened entry the evaluator finds denied by a deny pattern of the scope, with no handle left open.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). Every contained open goes
+                  through the walker, so one rule on the opened handle covers every operation, and a recursive walk decides
+                  each child as strongly as a path.
+                tests:
+                  - PathWalker_TryOpen_DeniedRealPath_RefusedAtEveryIntent
+                  - PathWalker_OpenChild_DeniedChild_Refused
+
+              - id: FileScope-Policy-PathWalker-DenyLinks
+                title: >-
+                  In the within mode the PathWalker unit shall decide a link into a denied folder on the real path of the
+                  entry the walk lands on and refuse it with the Denied fault, and in the block mode refuse the link with
+                  the LinkRefused fault before the denied entry is reached.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, threat model T5 and R21). The link's own
+                  name says nothing about what it reaches; the decision is on the entry the walk opened, and a block-mode
+                  walk never enters the link, so the denied content is not looked at.
+                tests:
+                  - PathWalker_TryOpen_WithinLinkIntoDenied_Refused
+                  - PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst

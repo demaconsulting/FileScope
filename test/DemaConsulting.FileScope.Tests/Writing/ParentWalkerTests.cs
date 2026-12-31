@@ -850,16 +850,19 @@ public class ParentWalkerTests
         using var scope = tree.Open(LinkMode.Block);
         var primitives = scope.Roots.Primitives;
         var seen = new List<string?>();
+        var seenNames = new List<string>();
 
-        PathDecision Observe(FsHandle deepest)
+        PathDecision Observe(FsHandle deepest, IReadOnlyList<string> names)
         {
             seen.Add(primitives.GetRealPath(deepest));
+            seenNames.Add(string.Join('/', names));
             return PathDecision.Allow("a/x/y/f.txt");
         }
 
-        PathDecision Refuse(FsHandle deepest)
+        PathDecision Refuse(FsHandle deepest, IReadOnlyList<string> names)
         {
             seen.Add(primitives.GetRealPath(deepest));
+            seenNames.Add(string.Join('/', names));
             return PathDecision.Refuse(PathFault.Exists, "a/x/y/f.txt");
         }
 
@@ -869,15 +872,138 @@ public class ParentWalkerTests
         using var refused = scope.Parents.ReachGated(scope.Parents.Gate("a/p/q/f.txt", false), "a/p/q/f.txt", true, false, beforeCreate: Refuse);
         using var onTheWay = scope.Parents.ReachGated(scope.Parents.Gate("a/lnk/n/f.txt", false), "a/lnk/n/f.txt", true, false, beforeCreate: Observe);
 
-        // Assert: called once for the creation, with the deepest existing folder, and not for the others
+        // Assert: called once for the creation, with the deepest existing folder and the names below it, and not for the others
         Assert.True(created.Decision.IsAllowed);
         Assert.True(Directory.Exists(tree.R("a/x/y")));
         Assert.Equal([tree.R("a"), tree.R("a")], seen);
+        Assert.Equal(["x/y/f.txt", "p/q/f.txt"], seenNames);
         Assert.True(exists.Decision.IsAllowed);
         Assert.Equal(PathFault.Exists, refused.Decision.Fault);
         Assert.Null(refused.Folder);
         Assert.False(Directory.Exists(tree.R("a/p")));
         Assert.Equal(PathFault.LinkRefused, onTheWay.Decision.Fault);
         Assert.False(Directory.Exists(tree.O("n")));
+    }
+
+    /// <summary>
+    ///     Validates the rule of the final name for the deny patterns: a denied final name is refused after the name rules
+    ///     and before anything is changed, whether or not it exists, with its folder closed, and a name that is not
+    ///     denied (and every name in a scope without patterns) is reached.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_DeniedFinalName_RefusedBeforeAnyChange()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("docs/Key.PEM");
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives, denyPatterns: ["**/*.pem"]);
+
+        // Act
+        using var existing = scope.Parents.Reach("docs/Key.PEM", createMissing: false, refuseReduced: false);
+        using var missing = scope.Parents.Reach("docs/new.pem", createMissing: false, refuseReduced: false);
+        using var allowed = scope.Parents.Reach("docs/new.txt", createMissing: false, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, existing.Decision.Fault);
+        Assert.Null(existing.Folder);
+        Assert.Equal(PathFault.Denied, missing.Decision.Fault);
+        Assert.True(allowed.Decision.IsAllowed);
+        Assert.Equal("new.txt", allowed.Name);
+        Assert.Empty(primitives.Leaked([.. scope.Roots.Roots.Select(root => root.Handle), allowed.Folder!]));
+    }
+
+    /// <summary>
+    ///     Validates that the whole chain of folders still to be created, with the final name, is decided once before the
+    ///     first folder is created: a denied name below a missing folder creates no folder, the chain below a denied
+    ///     missing folder is refused, and the step before the first creation never runs for a refused chain.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_CreateMissing_DeniedChain_NoFolderCreated()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Folder("docs");
+        using var scope = tree.Open(LinkMode.Within, denyPatterns: ["docs/vault/**", "**/*.pem"]);
+        var called = false;
+
+        PathDecision Observe(FsHandle deepest, IReadOnlyList<string> names)
+        {
+            called = true;
+            return PathDecision.Allow("x");
+        }
+
+        // Act
+        using var chain = scope.Parents.ReachGated(scope.Parents.Gate("docs/vault/a/b.txt", false), "docs/vault/a/b.txt", true, false, beforeCreate: Observe);
+        using var name = scope.Parents.ReachGated(scope.Parents.Gate("docs/x/y/key.pem", false), "docs/x/y/key.pem", true, false, beforeCreate: Observe);
+        var createdByRefused = Directory.Exists(tree.R("docs/vault")) || Directory.Exists(tree.R("docs/x"));
+        var calledByRefused = called;
+        using var allowed = scope.Parents.ReachGated(scope.Parents.Gate("docs/x/y/key.txt", false), "docs/x/y/key.txt", true, false, beforeCreate: Observe);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, chain.Decision.Fault);
+        Assert.Equal(PathFault.Denied, name.Decision.Fault);
+        Assert.False(createdByRefused);
+        Assert.False(calledByRefused);
+        Assert.True(allowed.Decision.IsAllowed);
+        Assert.True(called);
+        Assert.True(Directory.Exists(tree.R("docs/x/y")));
+    }
+
+    /// <summary>
+    ///     Validates that a write target reached through a link (Within) is decided as a name below the target's folder: a
+    ///     denied target name is refused with Denied, a link whose target folder is denied is refused by the walk, and a
+    ///     target that is not denied is returned. A symbolic link to a file needs a privilege on Windows, where the test
+    ///     is skipped without it.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_ReachWriteTarget_DeniedTarget_RefusedViaLink()
+    {
+        // Arrange: pub/b.txt links to docs/ok/cert.pem (denied name), pub/c.txt to docs/ok/fine.txt
+        using var tree = new TestTree();
+        tree.Write("docs/ok/cert.pem");
+        tree.Write("docs/ok/fine.txt");
+        tree.Write("docs/secrets/key.txt");
+        tree.SymbolicLink("pub/b.txt", tree.R("docs/ok/cert.pem"));
+        tree.SymbolicLink("pub/c.txt", tree.R("docs/ok/fine.txt"));
+        tree.SymbolicLink("pub/a.txt", tree.R("docs/secrets/key.txt"));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives, denyPatterns: ["docs/secrets/**", "**/*.pem"]);
+
+        // Act
+        using var name = scope.Parents.ReachWriteTarget("pub/b.txt", createMissing: false, refuseReduced: false);
+        using var folder = scope.Parents.ReachWriteTarget("pub/a.txt", createMissing: false, refuseReduced: false);
+        using var allowed = scope.Parents.ReachWriteTarget("pub/c.txt", createMissing: false, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, name.Decision.Fault);
+        Assert.Null(name.Folder);
+        Assert.Equal(PathFault.Denied, folder.Decision.Fault);
+        Assert.True(allowed.Decision.IsAllowed);
+        Assert.True(allowed.ViaLink);
+        Assert.Equal("fine.txt", allowed.Name);
+        Assert.Empty(primitives.Leaked([.. scope.Roots.Roots.Select(root => root.Handle), allowed.Folder!]));
+    }
+
+    /// <summary>
+    ///     Validates that a denied folder above the final name is refused by the walk with Denied whatever the name is,
+    ///     for a name that exists and one that does not, before the name rules.
+    /// </summary>
+    [Fact]
+    public void ParentWalker_Reach_DeniedAncestorFolder_WalkFault()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("secrets/a.txt");
+        using var scope = tree.Open(LinkMode.Block, denyPatterns: ["secrets"]);
+
+        // Act
+        using var existing = scope.Parents.Reach("secrets/a.txt", createMissing: false, refuseReduced: false);
+        using var missing = scope.Parents.Reach("secrets/nothing.txt", createMissing: true, refuseReduced: false);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, existing.Decision.Fault);
+        Assert.Equal(PathFault.Denied, missing.Decision.Fault);
+        Assert.False(File.Exists(tree.R("secrets/nothing.txt")));
     }
 }

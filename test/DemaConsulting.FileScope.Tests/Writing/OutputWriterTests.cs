@@ -3274,6 +3274,168 @@ public class OutputWriterTests
     }
 
     /// <summary>
+    ///     Validates that a name operation on a denied name is Denied whether or not the name exists (no existence oracle
+    ///     at the final name): the deletion of a missing denied name is Denied and not NotFound, the entry of a denied
+    ///     name is never read or removed, a folder deletion and a creation of a folder or file at a denied name create or
+    ///     remove nothing, while a missing name that is not denied is NotFound.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Delete_DeniedMissingName_DeniedNotNotFound()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("docs/Key.pem", "KEY");
+            tree.Folder("docs/secrets/empty");
+            using var scope = tree.Open(mode, denyPatterns: ["**/*.pem", "docs/secrets"]);
+            var ran = false;
+
+            // Act
+            var existing = scope.Writer.Delete("docs/Key.pem", refuseReduced: false);
+            var missing = scope.Writer.Delete("docs/none.pem", refuseReduced: false);
+            var notDenied = scope.Writer.Delete("docs/none.txt", refuseReduced: false);
+            var conditional = scope.Writer.DeleteIf("docs/Key.pem", _ => ran = true, refuseReduced: false);
+            var emptyFolder = scope.Writer.DeleteEmptyFolder("docs/secrets", refuseReduced: false);
+            var createdFile = scope.Writer.CreateNew("docs/new.pem", refuseReduced: false);
+            var createdFolder = scope.Writer.CreateFolder("docs/secrets", refuseReduced: false);
+            var existingFolder = scope.Writer.CreateFolder("docs/secrets/empty", refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(PathFault.Denied, existing.Fault);
+            Assert.Equal(PathFault.Denied, missing.Fault);
+            Assert.Equal(PathFault.NotFound, notDenied.Fault);
+            Assert.False(conditional.Deleted);
+            Assert.Equal(PathFault.Denied, conditional.Decision.Fault);
+            Assert.False(ran, label);
+            Assert.Equal(PathFault.Denied, emptyFolder.Fault);
+            Assert.Null(createdFile.Stream);
+            Assert.Equal(PathFault.Denied, createdFile.Decision.Fault);
+            Assert.False(createdFolder.Created);
+            Assert.Equal(PathFault.Denied, createdFolder.Decision.Fault);
+            Assert.Equal(PathFault.Denied, existingFolder.Decision.Fault);
+            Assert.Equal("KEY", File.ReadAllText(tree.R("docs/Key.pem")));
+            Assert.False(File.Exists(tree.R("docs/new.pem")), label);
+            Assert.True(Directory.Exists(tree.R("docs/secrets/empty")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a write to a denied name is Denied before any temporary file or folder is made, for a
+    ///     replacement, an atomic stream, a replacing stream, and a write below a missing denied folder: the folder holds
+    ///     nothing new afterwards and the previous content is kept.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_WriteFile_DeniedName_NothingCreatedPreviousKept()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("out/Key.pem", "OLD");
+            tree.Folder("out/ok");
+            using var scope = tree.Open(mode, denyPatterns: ["**/*.pem", "vault"]);
+
+            // Act
+            var write = scope.Writer.WriteFile("out/Key.pem", "NEW"u8, refuseReduced: false);
+            var fresh = scope.Writer.WriteFile("out/fresh.pem", "NEW"u8, refuseReduced: false);
+            var atomic = scope.Writer.OpenWriteAtomic("out/Key.pem", refuseReduced: false);
+            var replace = scope.Writer.OpenReplace("out/Key.pem", refuseReduced: false);
+            var vault = scope.Writer.WriteFile("vault/a/b/f.txt", "NEW"u8, refuseReduced: false);
+            var control = scope.Writer.WriteFile("out/ok/f.txt", "NEW"u8, refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(PathFault.Denied, write.Fault);
+            Assert.Equal(PathFault.Denied, fresh.Fault);
+            Assert.Null(atomic.Stream);
+            Assert.Equal(PathFault.Denied, atomic.Decision.Fault);
+            Assert.Null(replace.Stream);
+            Assert.Equal(PathFault.Denied, replace.Decision.Fault);
+            Assert.Equal(PathFault.Denied, vault.Fault);
+            Assert.True(control.IsAllowed, label);
+            Assert.Equal("OLD", File.ReadAllText(tree.R("out/Key.pem")));
+            Assert.False(Directory.Exists(tree.R("vault")), label);
+            Assert.Equal(["Key.pem", "ok"], Directory.GetFileSystemEntries(tree.R("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a move is Denied before any folder is created or anything is renamed, at both ends and for the
+    ///     chain of folders still to be created, and that a folder move whose subtree holds a denied entry is refused with
+    ///     the folder left where it was; a move between allowed names is made.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_Move_DeniedEnds_NothingCreatedNothingMoved()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("docs/public.md", "P");
+            tree.Write("docs/secrets/key.txt", "K");
+            tree.Write("proj/.git/HEAD", "H");
+            tree.Write("proj/src/a.cs", "A");
+            using var scope = tree.Open(mode, denyPatterns: ["docs/secrets/**", "**/.git"]);
+
+            // Act
+            var into = scope.Writer.Move("docs/public.md", "docs/secrets/public.md", overwrite: false, refuseReduced: false);
+            var intoChain = scope.Writer.Move("docs/public.md", "docs/secrets/a/b/public.md", overwrite: false, refuseReduced: false);
+            var outOf = scope.Writer.Move("docs/secrets/key.txt", "docs/key.txt", overwrite: false, refuseReduced: false);
+            var anchorShift = scope.Writer.Move("docs", "pub", overwrite: false, refuseReduced: false);
+            var holder = scope.Writer.Move("proj", "proj2", overwrite: false, refuseReduced: false);
+            var intoGit = scope.Writer.Move("proj/src/a.cs", "proj/.git/a.cs", overwrite: false, refuseReduced: false);
+            var allowed = scope.Writer.Move("proj/src", "proj/lib", overwrite: false, refuseReduced: false);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(PathFault.Denied, into.Fault);
+            Assert.Equal(PathFault.Denied, intoChain.Fault);
+            Assert.Equal(PathFault.Denied, outOf.Fault);
+            Assert.Equal(PathFault.Denied, anchorShift.Fault);
+            Assert.Equal(PathFault.Denied, holder.Fault);
+            Assert.Equal(PathFault.Denied, intoGit.Fault);
+            Assert.True(allowed.IsAllowed, label);
+            Assert.False(Directory.Exists(tree.R("docs/secrets/a")), label);
+            Assert.Equal("P", File.ReadAllText(tree.R("docs/public.md")));
+            Assert.Equal("K", File.ReadAllText(tree.R("docs/secrets/key.txt")));
+            Assert.Equal("H", File.ReadAllText(tree.R("proj/.git/HEAD")));
+            Assert.Equal("A", File.ReadAllText(tree.R("proj/lib/a.cs")));
+            Assert.False(Directory.Exists(tree.R("pub")), label);
+            Assert.False(Directory.Exists(tree.R("proj2")), label);
+        }
+    }
+
+    /// <summary>
+    ///     Validates that the cleanup of stale temporary files skips a candidate whose real path a deny pattern matches
+    ///     (and never removes it) while removing the others, and that cleaning a denied folder is Denied.
+    /// </summary>
+    [Fact]
+    public void OutputWriter_DeleteStaleTemporaries_DeniedCandidateSkipped_DeniedFolderRefused()
+    {
+        // Arrange: two stale temporary files, one denied by its exact name, and a denied folder with one
+        using var tree = new TestTree();
+        tree.Write("out/.fs-aaaaaaaaaaaa.tmp");
+        tree.Write("out/.fs-bbbbbbbbbbbb.tmp");
+        tree.Write("vault/.fs-cccccccccccc.tmp");
+        using var scope = tree.Open(LinkMode.Within, denyPatterns: ["out/.fs-aaaaaaaaaaaa.tmp", "vault"]);
+
+        // Act
+        var (deleted, decision) = scope.Writer.DeleteStaleTemporaries("out", TimeSpan.Zero, refuseReduced: false);
+        var (vaultDeleted, vaultDecision) = scope.Writer.DeleteStaleTemporaries("vault", TimeSpan.Zero, refuseReduced: false);
+
+        // Assert
+        Assert.True(decision.IsAllowed);
+        Assert.Equal(1, deleted);
+        Assert.True(File.Exists(tree.R("out/.fs-aaaaaaaaaaaa.tmp")));
+        Assert.False(File.Exists(tree.R("out/.fs-bbbbbbbbbbbb.tmp")));
+        Assert.Equal(0, vaultDeleted);
+        Assert.Equal(PathFault.Denied, vaultDecision.Fault);
+        Assert.True(File.Exists(tree.R("vault/.fs-cccccccccccc.tmp")));
+    }
+
+    /// <summary>
     ///     Lists every entry below a folder with the content of each file, to prove that nothing was changed.
     /// </summary>
     /// <param name="folder">The folder.</param>

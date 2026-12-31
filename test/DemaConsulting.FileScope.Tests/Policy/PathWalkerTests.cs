@@ -2526,6 +2526,124 @@ public class PathWalkerTests
     }
 
     /// <summary>
+    ///     Validates that the walk refuses an entry whose real path a deny pattern matches, for every intent that opens an
+    ///     entry (a read, a folder, a query of the facts), and for everything below a denied folder, while an entry that
+    ///     is not denied is opened; the refused handle is closed.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_DeniedRealPath_RefusedAtEveryIntent()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("secrets/a.txt");
+            tree.Write("secrets/sub/b.txt");
+            tree.Write("SECRETS/z.txt");
+            tree.Write("pub/c.txt");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            using var scope = tree.Open(mode, primitives, denyPatterns: ["secrets"]);
+
+            // Act
+            var file = scope.Walker.TryOpen("secrets/a.txt", OpenIntent.ReadFile);
+            var below = scope.Walker.TryOpen("secrets/sub/b.txt", OpenIntent.Facts);
+            var folder = scope.Walker.TryOpen("secrets/sub", OpenIntent.ReadFolder);
+            var denied = scope.Walker.TryOpen("SECRETS", OpenIntent.ReadFolder);
+            var control = scope.Walker.TryOpen("pub/c.txt", OpenIntent.ReadFile);
+            control.Handle?.Dispose();
+
+            // Assert
+            var label = mode.ToString();
+            foreach (var refused in new[] { file, below, folder, denied })
+            {
+                Assert.Equal(PathFault.Denied, refused.Decision.Fault);
+                Assert.Null(refused.Handle);
+            }
+
+            Assert.True(control.Decision.IsAllowed, label);
+            Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).ToArray()));
+        }
+    }
+
+    /// <summary>
+    ///     Validates that a child opened from a held folder, as a recursive walk, a conditional deletion, or the proof of a
+    ///     folder creation opens it, is decided on the real path of the opened child: a denied child is refused and a
+    ///     sibling is opened.
+    /// </summary>
+    [Fact]
+    public void PathWalker_OpenChild_DeniedChild_Refused()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("docs/Secret.txt");
+        tree.Write("docs/open.txt");
+        using var scope = tree.Open(LinkMode.Within, denyPatterns: ["docs/secret.*"]);
+        var root = scope.Roots.Roots[0];
+        var (folderStatus, docs) = scope.Walker.OpenChild(root.Handle, root, ["docs"], "docs", OpenIntent.ReadFolder, "docs");
+        using var docsHandle = docs.Handle!;
+
+        // Act
+        var (deniedStatus, denied) = scope.Walker.OpenChild(docsHandle, root, ["docs", "Secret.txt"], "Secret.txt", OpenIntent.Facts, "docs/Secret.txt");
+        var (openStatus, open) = scope.Walker.OpenChild(docsHandle, root, ["docs", "open.txt"], "open.txt", OpenIntent.Facts, "docs/open.txt");
+        open.Handle?.Dispose();
+
+        // Assert
+        Assert.Equal(ChildStatus.Opened, folderStatus);
+        Assert.Equal(ChildStatus.Opened, deniedStatus);
+        Assert.Equal(PathFault.Denied, denied.Decision.Fault);
+        Assert.Null(denied.Handle);
+        Assert.Equal(ChildStatus.Opened, openStatus);
+        Assert.True(open.Decision.IsAllowed);
+    }
+
+    /// <summary>
+    ///     Validates that a link whose target is a denied folder is decided on the target's real path at Within, for a
+    ///     read of a file below it, of the folder, and of the link itself, and that nothing behind it is opened.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_WithinLinkIntoDenied_Refused()
+    {
+        // Arrange: root/innocent links to the denied root/secrets
+        using var tree = new TestTree();
+        tree.Write("secrets/a.txt");
+        tree.FolderLink("innocent", tree.R("secrets"));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Within, primitives, denyPatterns: ["secrets/**"]);
+
+        // Act
+        var file = scope.Walker.TryOpen("innocent/a.txt", OpenIntent.ReadFile);
+        var folder = scope.Walker.TryOpen("innocent", OpenIntent.ReadFolder);
+
+        // Assert
+        Assert.Equal(PathFault.Denied, file.Decision.Fault);
+        Assert.Equal(PathFault.Denied, folder.Decision.Fault);
+        Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).ToArray()));
+    }
+
+    /// <summary>
+    ///     Validates that, at Block, a link into a denied folder is refused as a link before the entry behind it is
+    ///     opened, so the denied content is never read and the refusal names the link, not the denied path.
+    /// </summary>
+    [Fact]
+    public void PathWalker_TryOpen_BlockLinkIntoDenied_LinkRefusedFirst()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("secrets/a.txt");
+        tree.FolderLink("innocent", tree.R("secrets"));
+        var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+        using var scope = tree.Open(LinkMode.Block, primitives, denyPatterns: ["secrets/**"]);
+
+        // Act
+        var file = scope.Walker.TryOpen("innocent/a.txt", OpenIntent.ReadFile);
+
+        // Assert
+        Assert.Equal(PathFault.LinkRefused, file.Decision.Fault);
+        Assert.Equal("innocent", file.Decision.LinkPath);
+        Assert.DoesNotContain(primitives.OpenedRealPaths, path => path.EndsWith("a.txt", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     ///     Expects the same outcome for a path in a mode over every primitives row.
     /// </summary>
     /// <param name="tree">The tree.</param>

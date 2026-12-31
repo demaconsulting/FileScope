@@ -95,6 +95,9 @@ DemaConsulting.FileScope.Scope.Move(string! source, string! destination, bool ov
 DemaConsulting.FileScope.Scope.TryCreateFolder(string! path, out bool created, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryMove(string! source, string! destination, bool overwrite, out DemaConsulting.FileScope.PathDecision decision) -> bool
 DemaConsulting.FileScope.Scope.TryOpen(string! reference, DemaConsulting.FileScope.ContentLocation referrer, out DemaConsulting.FileScope.Resource? resource, out DemaConsulting.FileScope.PathDecision decision) -> bool
+DemaConsulting.FileScope.ScopeOptions.DenyPatterns.get -> System.Collections.Generic.IReadOnlyList<string!>!
+DemaConsulting.FileScope.ScopeOptions.DenyPatterns.init -> void
+DemaConsulting.FileScope.ScopedListing.Diagnostics.get -> System.Collections.Generic.IReadOnlyList<DemaConsulting.FileScope.PathDiagnostic!>!
 override DemaConsulting.FileScope.ContentLocation.Equals(object? obj) -> bool
 override DemaConsulting.FileScope.ContentLocation.GetHashCode() -> int
 override DemaConsulting.FileScope.ContentLocation.ToString() -> string!

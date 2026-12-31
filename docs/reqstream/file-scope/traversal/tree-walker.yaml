@@ -93,6 +93,18 @@ sections:
                   - TreeWalker_Walk_EntryOnOtherFileSystem_RefusedOrMarked
                   - TreeWalker_Walk_FolderNotLocal_RefusedOrMarked
 
+              - id: FileScope-Traversal-TreeWalker-Denied
+                title: >-
+                  In the contained modes the TreeWalker unit shall report a folder or file that the scope refuses for a
+                  deny pattern as a Refused diagnostic with the Denied fault, never list that folder, and never select
+                  that file, while it lists and selects the other entries of the same folder.
+                justification: |
+                  Decomposes FileScope-Traversal-DeniedEntries (FileScope issue 58, decision C17). The walker opens each
+                  listed name through the scope's decision, so a denied entry is refused as a folder or file of any other
+                  refusal is, and one denied entry must not lose the other matches.
+                tests:
+                  - TreeWalker_Walk_DeniedFolderAndFile_NotListedReportedRefused
+
               - id: FileScope-Traversal-TreeWalker-MountBoundary
                 title: >-
                   In the contained modes the TreeWalker unit shall report a folder or file that the scope refuses for

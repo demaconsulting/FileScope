@@ -320,4 +320,38 @@ public class TreeWalkerTests
             }
         }
     }
+
+    /// <summary>
+    ///     Validates that a walk under deny patterns does not list below a denied folder, does not match a denied file,
+    ///     and reports each as a Refused diagnostic with Denied, in both contained modes; entries that are not denied are
+    ///     matched.
+    /// </summary>
+    [Fact]
+    public void TreeWalker_Walk_DeniedFolderAndFile_NotListedReportedRefused()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("secrets/a.txt");
+            tree.Write("secrets/sub/b.txt");
+            tree.Write("pub/c.txt");
+            tree.Write("pub/key.pem");
+            var primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform());
+            using var scope = tree.Open(mode, primitives, denyPatterns: ["secrets", "**/*.pem"]);
+
+            // Act
+            var report = scope.WalkTree(PatternList.Of("**/*"));
+
+            // Assert
+            var label = mode.ToString();
+            Assert.Equal(["pub/c.txt"], report.Matched(tree));
+            Assert.Contains(report.Diagnostics, d => d.Path == "secrets" && d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
+            Assert.Contains(report.Diagnostics, d => d.Path == "pub/key.pem" && d.Kind == PathDiagnosticKind.Refused && d.Fault == PathFault.Denied);
+            Assert.DoesNotContain(primitives.ListedRealPaths, path => path.Contains("secrets", StringComparison.OrdinalIgnoreCase));
+            Assert.Empty(primitives.Leaked(scope.Roots.Roots.Select(root => root.Handle).ToArray()));
+            Assert.NotEmpty(report.Matches);
+            Assert.True(report.Diagnostics.Count >= 2, label);
+        }
+    }
 }

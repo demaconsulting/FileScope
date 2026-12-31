@@ -331,8 +331,8 @@ public class PolicySubsystemTests
     /// <summary>
     ///     Validates the creation of a folder through the evaluator, the walker, and the writer together: a link at the
     ///     name is decided by the link mode as a write decides it, a root spelled directly and a folder that is there
-    ///     create nothing, a read-only scope is Denied by the evaluator before anything is walked, and the deny-pattern
-    ///     seam allows every name today.
+    ///     create nothing, a read-only scope is Denied by the evaluator before anything is walked, and a scope without deny
+    ///     patterns decides nothing at the creation of a folder.
     /// </summary>
     [Fact]
     public void PolicySubsystem_CreateFolder_LinkModesRootAndReadOnly_Decided()
@@ -353,6 +353,8 @@ public class PolicySubsystemTests
         var root = within.Writer.CreateFolder(".", refuseReduced: false);
         var made = within.Writer.CreateFolder("new/deeper", refuseReduced: false);
         var gate = readOnly.CheckChange("new");
+        using var folder = within.Roots.Primitives.OpenRoot(tree.R("new"));
+        var noDeny = within.Walker.Evaluator.CheckFolderCreation(folder, "deeper", "new/deeper");
 
         // Assert
         Assert.Equal(PathFault.LinkRefused, blockLink.Decision.Fault);
@@ -364,7 +366,7 @@ public class PolicySubsystemTests
         Assert.True(made.Created);
         Assert.True(Directory.Exists(tree.R("new/deeper")));
         Assert.Equal(PathFault.Denied, gate.Fault);
-        Assert.True(within.Walker.Evaluator.CheckFolderCreation("new/deeper").IsAllowed);
+        Assert.True(noDeny.IsAllowed);
     }
 
     /// <summary>
@@ -1316,6 +1318,49 @@ public class PolicySubsystemTests
         Assert.Equal(PathFault.NetworkRefused, refused.Fault);
         Assert.EndsWith("use a root on a local file system, or run with --file-access follow.", refused.Message);
         Assert.Equal(PathFault.HardLinkRefused, hardLink.Fault);
+    }
+
+    /// <summary>
+    ///     Validates the Policy subsystem with deny patterns, the evaluator, the walker, the writer, and the scope
+    ///     together: a read, a query, a listing, a write, a move at each end, and a deletion of a denied entry are all
+    ///     refused with Denied in both contained modes, the lexical check allows the path (it cannot see the real path),
+    ///     every operation on a sibling works, and the follow level refuses the patterns at creation.
+    /// </summary>
+    [Fact]
+    public void PolicySubsystem_DenyPatterns_ReadsWritesNamesListingsMoves_DecidedTogether()
+    {
+        // Arrange
+        using var tree = new TestTree();
+        tree.Write("docs/public.md", "P");
+        tree.Write("docs/secrets/key.txt", "K");
+        string[] patterns = ["docs/secrets/**"];
+        var followed = Assert.Throws<PathException>(() => Scope.Create(new ScopeOptions { BaseDirectory = tree.Root, DenyPatterns = patterns }));
+
+        foreach (var scope in new[] { LinkMode.Within, LinkMode.Block }.Select(mode => tree.OpenScope(mode, denyPatterns: patterns)))
+        {
+            using (scope)
+            {
+                // Act
+                var checkedPath = scope.Check("docs/secrets/key.txt", ScopeAccess.Read);
+                var decisions = new List<PathDecision>();
+                scope.TryReadAllText("docs/secrets/key.txt", out _, out var read);
+                scope.TryGetInfo("docs/secrets/key.txt", out _, out var info);
+                scope.TryList("docs/secrets", out _, out var list);
+                scope.TryWriteAllText("docs/secrets/new.txt", "X", out var write);
+                scope.TryMove("docs/public.md", "docs/secrets/p.md", false, out var into);
+                scope.TryMove("docs/secrets/key.txt", "docs/key.txt", false, out var outOf);
+                scope.TryDelete("docs/secrets/key.txt", out var delete);
+                decisions.AddRange([read, info, list, write, into, outOf, delete]);
+
+                // Assert
+                Assert.True(checkedPath.IsAllowed);
+                Assert.All(decisions, decision => Assert.Equal(PathFault.Denied, decision.Fault));
+                Assert.Equal("K", File.ReadAllText(tree.R("docs/secrets/key.txt")));
+                Assert.Equal("P", scope.ReadAllText("docs/public.md"));
+            }
+        }
+
+        Assert.Equal(PathFault.InvalidOption, followed.Fault);
     }
 
     /// <summary>

@@ -257,26 +257,38 @@ sections:
               - id: FileScope-Policy-AccessEvaluator-FolderCreation
                 title: >-
                   The AccessEvaluator unit shall decide the creation of a folder at one place, after the name is known to
-                  be free and before the folder is created, allowing every name until the deny patterns of a scope exist,
-                  and refuse a null path.
+                  be free and immediately before the folder is created, by reading the real path of the held folder again
+                  and refusing with the Denied fault a name that a deny pattern of the scope matches there (so a folder
+                  renamed since the walk is caught), allowing every name when the scope has no deny patterns, and refuse a
+                  null path.
                 justification: |
-                  Decomposes FileScope-Policy-CreateFolder (issue 56). The deny patterns of a scope (issue 58) will check the
-                  folder created here, so the call site is fixed now; nothing is refused today, and no rule relies on it.
+                  Decomposes FileScope-Policy-CreateFolder (issues 56 and 58). The decision of the name on the real path of
+                  the folder is made once on the walk; the last look before the creation closes the window in which an
+                  ancestor of the folder was renamed, so a denied folder is never created.
                 tests:
-                  - AccessEvaluator_CheckFolderCreation_NoDenyPatternsYet_AllowsEveryName
+                  - AccessEvaluator_CheckFolderCreation_DeniedName_RefusedBeforeCreate
 
               - id: FileScope-Policy-AccessEvaluator-MoveEnds
                 title: >-
                   The AccessEvaluator unit shall decide a move from both of its ends at one place, after the move is
-                  otherwise decided and before anything is created or renamed, allowing every pair of ends until the deny
-                  patterns of a scope exist, and refuse a null description of the ends.
+                  otherwise decided and before anything is created or renamed: refuse with the Denied fault a source, or a
+                  destination as it will be after the move (the folders still to be created included), that a deny pattern
+                  of the scope matches, each decided on the real path of its folder below its own root; for a folder
+                  source also refuse with the Denied fault a move after which, or before which, an entry in its subtree
+                  is denied (the anchor shift), and a subtree that cannot be proved free of denied entries (another
+                  mount, an unreadable folder, or more than the bounded levels or entries); allow every pair of ends when
+                  the scope has no deny patterns; and refuse a null description of the ends.
                 justification: |
-                  Decomposes FileScope-Policy-Move (issue 57). The deny patterns of a scope (issue 58) will re-check the
-                  source, the destination, and the contents of a folder here, so the call site is fixed now; nothing is
-                  refused today, and no rule relies on it. The name rules of a move are not here: they come first, per
-                  name, from the shared name-entry decision (FileScope-Policy-AccessEvaluator-NameEntry).
+                  Decomposes FileScope-Policy-Move (issues 57 and 58). Moving is how a denied entry would be made allowed
+                  or an allowed one denied, so both ends are decided; the patterns are anchored to the root, so moving a
+                  folder changes what a pattern matches inside it, and its contents are scanned as they stand and as they
+                  will be. The name rules of a move are not here: they come first, per name, from the shared name-entry
+                  decision (FileScope-Policy-AccessEvaluator-NameEntry).
                 tests:
-                  - AccessEvaluator_CheckMoveEnds_NoDenyPatternsYet_AllowsEveryPairOfEnds
+                  - AccessEvaluator_CheckMoveEnds_SourceAndDestinationEnds_Denied
+                  - AccessEvaluator_CheckMoveEnds_FolderAnchorShift_RefusedWhenSubtreeHoldsDenied
+                  - AccessEvaluator_CheckMoveEnds_SubtreeCannotBeScanned_Denied
+                  - AccessEvaluator_CheckMoveEnds_NoPatterns_AllowsEveryPairOfEnds
 
               - id: FileScope-Policy-AccessEvaluator-RootEntry
                 title: >-
@@ -292,3 +304,95 @@ sections:
                   and the faults are the ones a move already used.
                 tests:
                   - AccessEvaluator_CheckRootEntry_RootHolderFileRootLeafAndOthers_DecidedByIdentity
+
+              - id: FileScope-Policy-AccessEvaluator-DenyOpened
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall refuse with the Denied fault an opened entry whose
+                  real path below the deepest root that holds it, or whose folder above it, a deny pattern of the scope
+                  matches, ignoring case and comparing in Unicode normalization form C, for every intent and for the one leaf name of a file root;
+                  never deny a root itself; refuse with the Denied fault, when deny patterns are set, a hard-linked file
+                  whose real path is ambiguous on macOS; and decide exactly as before when the scope has no deny patterns.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns and FileScope-Policy-AccessRules (FileScope issue 58, decision
+                  C17). The real path of the handle is the entry as the file system knows it, so no spelling the caller
+                  wrote can avoid the pattern. The deepest root is the anchor, as it is for every other root decision, so
+                  a pattern is written per anchor. A path that cannot be told, because macOS may report another link's
+                  path for a hard-linked file, fails closed rather than allow what it could not decide.
+                tests:
+                  - AccessEvaluator_CheckOpened_DenyPattern_RealPathBelowRoot_Denied
+                  - AccessEvaluator_CheckOpened_CaseVariantRealPath_Denied
+                  - AccessEvaluator_CheckOpened_NestedRoot_AnchoredToDeepestRoot
+                  - AccessEvaluator_CheckOpened_FileRoot_LeafNameDenied
+                  - AccessEvaluator_CheckOpened_AmbiguousHardLinkPathWithDenyPatterns_FailsClosed
+                  - AccessEvaluator_CheckOpened_NoPatterns_IdenticalToToday
+
+              - id: FileScope-Policy-AccessEvaluator-DenyOrder
+                title: >-
+                  In the contained modes the AccessEvaluator unit shall decide a deny pattern on an opened entry after the
+                  locality, changed-name, and outside-the-roots decisions that make its real path trustworthy and before
+                  the hard-link refusal and the block-mode spelling check, so that a denied entry is reported as Denied
+                  and not as hard-linked or renamed.
+                justification: |
+                  Decomposes FileScope-Policy-FaultPrecedence (FileScope issue 58, decision C17). A deny pattern is not a
+                  gate: it needs the real path, which is trusted only after those decisions. Deciding it before the
+                  hard-link and spelling rules means a denied entry discloses nothing about its link count or its names.
+                tests:
+                  - AccessEvaluator_CheckOpened_DenyBeforeHardLinkAndSpelling_DeniedFirst
+
+              - id: FileScope-Policy-AccessEvaluator-DenyName
+                title: >-
+                  The AccessEvaluator unit shall decide the final name or the chain of folders and name that an operation
+                  is about to use, whether or not it exists, by the real path of the held folder it is made in plus the
+                  names: refuse with the Denied fault a name that a deny pattern of the scope matches, or that lies below
+                  a folder one matches, before any change is made; and allow every name when the scope has no deny
+                  patterns.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A name that does not exist
+                  yet has no handle, so the real path of the folder that will hold it is read from the held handle and the
+                  names are appended; the decision does not depend on the entry existing, so a refusal is the same for a
+                  name that is there and one that is not and no probe can tell them apart at the final name.
+                tests:
+                  - AccessEvaluator_CheckDeniedName_NewNameAndChain_DecidedOnRealPathOfFolder
+
+              - id: FileScope-Policy-AccessEvaluator-DenyAliases
+                title: >-
+                  When deny patterns are set the AccessEvaluator unit shall refuse with the ShortName fault a name shaped
+                  like a short (8.3) alias where an alias could reach a denied entry: a segment of the real path of an
+                  opened entry on a file system that is not local under non-Windows rules, and a name taken from text (a
+                  written final name or a link target's final name) under Windows rules or in a folder that is not local;
+                  and leave a name that is not shaped like an alias, and any name on a local file system under
+                  non-Windows rules, to the pattern match.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 38, issue 58, decision C17). Where the real path
+                  is the on-disk long name, an alias is matched as the name it is. Where the system echoes the spelling that
+                  was looked up (FAT, network, and userspace file systems), or where a name comes from text that no walk
+                  resolved, the shape is the only evidence of an alias, so it is refused rather than guessed at; the cost is
+                  a false refusal of an ordinary name of that shape on such a file system.
+                tests:
+                  - AccessEvaluator_CheckOpened_AliasShapeOnNonLocalFileSystem_ShortName
+                  - AccessEvaluator_CheckDeniedName_AliasShapedText_ShortNameUnderWindowsRulesAndNonLocal
+
+              - id: FileScope-Policy-AccessEvaluator-DenyListing
+                title: >-
+                  The AccessEvaluator unit shall decide the names of a listed folder by its real path plus each name and
+                  return the names that a deny pattern of the scope matches, without an alias check of a stored name, and
+                  when the real path of the folder is unknown deny every name of its listing.
+                justification: |
+                  Decomposes FileScope-Policy-Listing (FileScope issue 58, decision C17). A listing is withheld entry by
+                  entry and the withholding is reported. A listed name is the stored name, so it needs no alias check; a
+                  folder whose real path cannot be told cannot be shown to hold only allowed names, so it fails closed.
+                tests:
+                  - AccessEvaluator_DeniedListedNames_RealPathPlusName_UnknownPathFailsClosed
+
+              - id: FileScope-Policy-AccessEvaluator-DenySubtree
+                title: >-
+                  The AccessEvaluator unit shall decide whether the subtree of a folder holds an entry that a deny
+                  pattern of the scope matches, as the entries are now, and return the key of the folder below its root
+                  for a caller that re-checks entries while it works, refusing with the Denied fault a folder that holds
+                  one or whose subtree cannot be proved free of them.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A tree deletion must decide
+                  up front, before it removes anything, whether it would remove a denied entry; this decision is shared with
+                  the move's contents scan so the two agree.
+                tests:
+                  - AccessEvaluator_CheckSubtree_HoldsDeniedEntry_RefusedWithKey

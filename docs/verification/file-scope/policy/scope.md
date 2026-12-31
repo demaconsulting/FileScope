@@ -119,6 +119,11 @@ Each requirement is followed by the tests that verify it.
   accepted reduced guarantees lists both entries marked reduced in the listing and the decision while it still
   reports race safety, and the follow mode lists them unmarked. Before the fix (review of pull request 6) every mode
   listed them unmarked.
+- `Scope_List_DeniedEntries_OmittedAndReported` (issue 58, decision C17) - with deny patterns a listing leaves denied
+  entries out of its entries and reports each one in `ScopedListing.Diagnostics` as `Refused` with `Denied`, in ordinal
+  order, with a path relative to the base folder, and a listing without any denied entry reports no diagnostics.
+- `Scope_List_DeniedFolder_Denied` - listing a folder that a pattern denies is refused as a whole with `Denied` through
+  both forms, and listing below it is too, while the folder's sibling lists.
 
 **FileScope-Policy-Scope-Metadata** - metadata is the facts of the opened entry:
 
@@ -509,3 +514,33 @@ tests of the Resources subsystem's *ScopeResolution* unit, which reach it throug
   `PathAccessException` with `Denied`, and the file, the canary, and the folder listing are unchanged.
 - `Scope_Contained_FileRootAndFolderRoot_WritesUnderFolderRootStillWork` - with a file root and a folder root, writes
   and deletions under the folder root work and the file root stays `Denied`, also for `Check`.
+
+**FileScope-Policy-Scope-DenyCreate** (issue 58, decision C17; needs no privilege; no new fault) - the deny patterns of
+the options are validated and compiled when the scope is created, before any root is opened:
+
+- `Scope_Create_DenyPatternsAtFollow_InvalidOptionBeforeRootsOpened` - deny patterns at the follow level are refused
+  with `PathException` and `InvalidOption` naming the first pattern and the reason, before any root is opened, while a
+  contained scope with the same patterns is created.
+- `Scope_Create_InvalidDenyPattern_Refused_NoHandleLeaked` - an empty, malformed, rooted, or leading-`..` pattern is
+  refused when a contained scope is created, with `InvalidPattern` and a hint that names the fix, before any root is
+  opened (a missing root would otherwise be `NotFound`), so no handle is left open; a null pattern is an
+  `ArgumentNullException`.
+
+**FileScope-Policy-Scope-DenyCheck** (issue 58, decision C17) - the lexical check does not decide the deny patterns:
+
+- `Scope_Check_DoesNotDecideDeny_Lexical` - `Check` stays lexical: a path that a pattern denies is allowed by `Check`
+  (for a read and a write; the decision cannot see the real path) and is refused when it is used, so an allowed `Check`
+  is not a promise.
+
+**FileScope-Policy-Scope-DenyRaces** (issue 58, decision C17, threat model R34; deterministic race injection; the tests
+are linked with the `ubuntu@` and `macos@` filters because a held folder cannot be renamed on Windows):
+
+- `ScopeRace_CreateFolder_AncestorRenamedBeforeCreation_Denied` and
+  `ScopeRace_Move_AncestorRenamedBetweenReachAndSeam_Denied`
+  - a folder above the held folder is renamed to a denied name after the reach decided it: the real path of the held
+  folder is read again immediately before the folder is created or the move is made, so the operation is `Denied` and
+  nothing is created in the denied folder or moved. An ancestor renamed after that second read is the residual race of
+  R34.
+
+The listing tests of the same change are listed with *List* above: `Scope_List_DeniedEntries_OmittedAndReported` and
+`Scope_List_DeniedFolder_Denied`.

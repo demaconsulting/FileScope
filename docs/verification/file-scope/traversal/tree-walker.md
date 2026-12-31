@@ -80,3 +80,9 @@ closed; and each diagnostic has the expected kind, path, and fault.
   `MountCrossing` in within and block mode, with and without reduced guarantees, never lists `mnt` or a folder below
   it, and is not marked reduced; the follow mode matches the files below `mnt`. Before the fix (this pull request)
   they were matched in every mode.
+
+**FileScope-Traversal-TreeWalker-Denied** (issue 58, decision C17):
+
+- `TreeWalker_Walk_DeniedFolderAndFile_NotListedReportedRefused` - under deny patterns a walk does not list below a
+  denied folder, does not match a denied file, and reports each as a `Refused` diagnostic with `Denied`, in both
+  contained modes, while the entries that are not denied are matched.

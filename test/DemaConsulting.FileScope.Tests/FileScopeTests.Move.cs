@@ -592,6 +592,42 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a move between folders whose mount cannot be told (a mount query that fails) is refused with
+    ///     MountCrossing and nothing is moved or created, because the two folders are not proved to be on one mount (fail
+    ///     closed).
+    /// </summary>
+    [Fact]
+    public void FileScope_Move_UnknownMountId_MountCrossingNothingMoved()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        Assert.SkipWhen((platform.Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: root/one and root/two are roots, and the mount of root/two cannot be told
+            using var tree = new TestTree();
+            tree.Write("one/f.txt", "F");
+            tree.Folder("two");
+            var unknown = tree.R("two");
+            var primitives = new FaultInjectingPrimitives(platform)
+            {
+                MapMountId = (real, mount) => string.Equals(real, unknown, StringComparison.OrdinalIgnoreCase) ? null : mount,
+            };
+            using var scope = tree.OpenScopeRoots(mode, [tree.R("one"), tree.R("two")], primitives);
+
+            // Act
+            var moved = scope.TryMove("one/f.txt", "two/f.txt", false, out var decision);
+
+            // Assert
+            Assert.False(moved, mode.ToString());
+            Assert.Equal(PathFault.MountCrossing, decision.Fault);
+            Assert.Equal("F", File.ReadAllText(tree.R("one/f.txt")));
+            Assert.False(File.Exists(tree.R("two/f.txt")), mode.ToString());
+        }
+    }
+
+    /// <summary>
     ///     Validates on a real second file system (a tmpfs folder under /dev/shm, as a second root of the scope) that a move
     ///     between mounted file systems is refused with MountCrossing and nothing is copied, and that a move inside either
     ///     file system works. Linux and macOS; skipped where no writable folder on another mount exists, and on Windows

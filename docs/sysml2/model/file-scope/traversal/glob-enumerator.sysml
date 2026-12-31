@@ -9,7 +9,7 @@ package FileScope_GlobEnumerator {
     private import SoftwareItemMetadata::*;
 
     part def GlobEnumerator {
-        doc /* Evaluates a pattern list against the file system through a scope and returns sorted, deduplicated matches with counts, missing literals, diagnostics, and the reduced-guarantee report. */
+        doc /* Evaluates a pattern list against the file system through a scope and returns sorted, deduplicated matches with counts, missing literals, diagnostics (a denied file or literal is reported as a Refused diagnostic, never matched and never missing, decision C17), and the reduced-guarantee report. */
 
         metadata info : SoftwareInfo {
             sourceFiles = ("src/DemaConsulting.FileScope/Traversal/GlobEnumerator.cs", "src/DemaConsulting.FileScope/Traversal/GlobResult.cs");

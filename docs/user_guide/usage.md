@@ -5,9 +5,10 @@ types,
 `Scope` with `ScopeOptions`, the command-line helper `FileAccessCommandLine`, the glob types `PatternList`,
 `GlobPattern`, `GlobOptions`, and `GlobResult`, the resolver types `IResourceResolver`, `ContentLocation`, `Resource`,
 and `MemoryResources`, and `ScratchDirectory` - unless their heading is marked **(planned)**. Planned examples use
-`VariableExpander` or `ReplaceInPlace`, which **do not exist in the current API** (as do `ScopeOptions.DenyPatterns`
-and `ConfigLocator`); their names and signatures may change before they are added, and the FileScope Software Design
-document holds the current API sketch. Do not write code against a planned example.
+`VariableExpander` or `ReplaceInPlace`, which **do not exist in the current API** (as does `ConfigLocator`); their names
+and signatures may change before they are added, and the FileScope Software Design document holds the current API
+sketch. Do not write code against a planned example.
+`ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics` are new in the unreleased 0.4.0 (see *Release Status*).
 
 ## Resolving Command-Line Paths in a Tool
 
@@ -195,6 +196,10 @@ foreach (var refused in result.Diagnostics.Where(d => d.Kind == PathDiagnosticKi
 }
 ```
 
+When the scope has deny patterns (see *Withholding Parts of a Root With Deny Patterns*), a denied folder is not listed
+and a denied file is not selected: each is a `Refused` diagnostic with `Fault = PathFault.Denied`. The diagnostic names
+the denied entry.
+
 ## Matching Paths That Are Not on Disk
 
 ```csharp
@@ -240,12 +245,13 @@ if (scope.TryFileExists(requestedPath, out var exists, out var existsDecision) &
 }
 ```
 
-The listing is sorted by name and is not recursive. `FileExists` is true only for an existing regular file: it is false
-for a missing path, a folder, or another kind of entry such as a device or a pipe, so a tool needs no
-`info.Kind == EntryKind.File` check. `FolderExists` is true only for an existing folder, and `Exists` is true for an
-entry of any kind. `Exists` returns false only when the entry is missing, and `FileExists` and `FolderExists` also
-return false for an entry of another kind; a path the scope refuses
-(for example through a link to outside the roots) throws, so a refusal is never mistaken for absence.
+The listing is sorted by name and is not recursive. When the scope has deny patterns, a denied entry is left out of the
+listing and reported in `ScopedListing.Diagnostics` (see *Withholding Parts of a Root With Deny Patterns*). `FileExists`
+is true only for an existing regular file: it is false for a missing path, a folder, or another kind of entry such as a
+device or a pipe, so a tool needs no `info.Kind == EntryKind.File` check. `FolderExists` is true only for an existing
+folder, and `Exists` is true for an entry of any kind. `Exists` returns false only when the entry is missing, and
+`FileExists` and `FolderExists` also return false for an entry of another kind; a path the scope refuses (for example
+through a link to outside the roots) throws, so a refusal is never mistaken for absence.
 
 `TryExists`, `TryFileExists`, and `TryFolderExists` return the decision instead of throwing. They return `true` when
 the question was answered: a missing entry is `true` with `exists` false and an allowed decision. They return `false`
@@ -665,21 +671,90 @@ using (file)
 }
 ```
 
-The decision is made on the file that was opened, so a link planted between the request and the open cannot redirect
-the read. Each read, listing, metadata query, write, creation, and deletion has a `Try` form (`TryReadAllText`,
-`TryList`, `TryGetInfo`, `TryWriteFile`, `TryOpenWriteAtomic`, `TryWrite`, `TryCreateNew`, `TryDelete`,
-`TryDeleteEmptyFolder`, `TryDeleteIf`, `TryDeleteTree`, `TryGetRealPath`, `TryIsSameFile`, `TryCreateOrReplace`, and
-the others) that returns the decision
-instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolderExists` answer the existence questions the same
-way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would
-throw, except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*).
-Deny patterns that exclude subtrees such as `.git` from the roots are **planned and not available**: FileScope 0.2.1
-cannot keep a caller out of part of a root. A host that must withhold a subtree grants narrower roots that leave it out,
-keeps secrets outside every root, and does not rely on FileScope to refuse a name inside a root (threat model, residual
-risk R21). Roots may be nested: a root inside another root is opened through it under the link mode (which root is
-inside which is decided by the file system, not by how the roots are spelled), so a link planted
-in the outer root cannot redirect it, and the scope is refused when it is created if the way to the nested root uses a
-link that the mode refuses (name the real path; see *Concepts*, *Nested Roots*).
+The decision is made on the file that was opened, so a link planted between the request and the open cannot redirect the
+read. Each read, listing, metadata query, write, creation, and deletion has a `Try` form (`TryReadAllText`, `TryList`,
+`TryGetInfo`, `TryWriteFile`, `TryOpenWriteAtomic`, `TryWrite`, `TryCreateNew`, `TryDelete`, `TryDeleteEmptyFolder`,
+`TryDeleteIf`, `TryDeleteTree`, `TryGetRealPath`, `TryIsSameFile`, `TryCreateOrReplace`, and the others) that returns
+the decision instead of throwing it; `TryExists`, `TryFileExists`, and `TryFolderExists` answer the existence questions
+the same way, and `TryGetInfo` also answers what `Exists` asks. The decision is the one the throwing form would throw,
+except for a reduced operation that a form returning plain data refuses (see *Accepting Reduced Guarantees*). Deny
+patterns exclude subtrees such as `.git` from the roots (see the next section). Roots may be nested: a root inside
+another root is opened through it under the link mode (which root is inside which is decided by the file system, not by
+how the roots are spelled), so a link planted in the outer root cannot redirect it, and the scope is refused when it is
+created if the way to the nested root uses a link that the mode refuses (name the real path; see *Concepts*, *Nested
+Roots*).
+
+## Withholding Parts of a Root With Deny Patterns
+
+A host that grants a folder but not everything in it (a repository without its `.git`, a workspace without its secrets)
+adds deny patterns. They are written relative to a root, and the scope then refuses every operation on a matching path
+or below it, in the contained modes:
+
+```csharp
+using var scope = Scope.Create(new ScopeOptions
+{
+    BaseDirectory = workspace,
+    Roots = [workspace],
+    LinkMode = LinkMode.Within,
+    DenyPatterns = ["**/.git", "docs/secrets/**"],
+});
+
+if (!scope.TryReadAllText("src/.git/config", out var text, out var decision))
+{
+    return ToolResult.Refused(decision.Message);   // Denied: a deny pattern matches this path, or a folder above it
+}
+
+scope.WriteAllText("docs/secrets/key.txt", "x");   // throws PathAccessException: Denied, nothing is created
+
+var listing = scope.List("docs");   // leaves "secrets" out of the entries ...
+foreach (var left in listing.Diagnostics)   // ... and reports it: Refused, Fault = Denied
+{
+    log.Info($"Left out of the listing: {left.Path} ({left.Fault})");
+}
+```
+
+The patterns are FileScope globs, matched ignoring case, and anchored to the deepest root that grants the access, so
+`docs/secrets/**` is the folder `docs/secrets` below the root and `**/.git` is a `.git` entry at any depth. An entry is
+denied when its path or any folder above it matches, so a pattern that matches a folder denies everything in it, also
+names that do not exist yet. The root itself is never denied. Matching is done on the real path of the opened entry, not
+on the spelling that was written (a case variant, a short name, a link, or an `\\?\` prefix reaches the same real path),
+so the patterns need no alias spellings. See *Concepts*, *Deny Patterns* for the rules.
+
+**Create-time refusals.** `Scope.Create` refuses patterns at `LinkMode.Follow` with `InvalidOption`, because the follow
+level has no boundary, and refuses a pattern that could never match below a root (an empty or malformed pattern, a
+rooted or drive pattern, a leading `..`, a pattern that names no entry) with `InvalidPattern`, before any root is
+opened.
+
+**What a caller sees.** A denied path is `Denied` for every operation, a read of one included; a write, a creation, a
+deletion, and a move at a denied name are `Denied` also when the name does not exist. A refusal confirms that the path
+is denied, and a diagnostic of a listing or a glob names the denied entry: a host that must not disclose the names of
+withheld entries (for example to a language model) turns the refusal into its own message and does **not** forward
+`ScopedListing.Diagnostics` or the diagnostics of a glob.
+
+**Listing and globbing.** `Scope.List` omits the denied entries and reports each as a `Refused` diagnostic with
+`Fault = PathFault.Denied`, sorted by name, in `ScopedListing.Diagnostics`; a listing of a denied folder is refused as a
+whole. `Scope.Glob` reports a denied folder or file as a `Refused` diagnostic with `Denied` in `GlobResult.Diagnostics`
+and does not enter a denied folder.
+
+**Deleting and moving.** `DeleteTree` of a folder that holds a denied entry is refused with `Denied` before anything is
+deleted. `Move` checks both ends, so it refuses a denied source, a destination in a denied area (also one that would be
+created), and a folder whose content would be denied after the move (the pattern `docs/secrets/**` stops matching a
+`secrets` folder when its parent `docs` moves to `pub`). A move or tree deletion on a very large or unreadable folder
+is refused (fail closed) when the scope cannot prove that nothing in it is denied.
+
+**`Check` is lexical.** `scope.Check(path, ScopeAccess.Read)` does not decide deny patterns, because it uses no file
+system and the patterns are matched on the real path. An allowed `Check` is not a promise; the operation itself decides.
+
+**Moving from the AgentKit filter.** A name that AgentKit matched at any depth becomes `**/name`, the root's own name is
+no longer judged, and braces are alternatives (`{a,b}`) instead of literal text:
+
+```csharp
+// AgentKit interim filter: ".git", "node_modules"
+var denyPatterns = new[] { "**/.git", "**/node_modules" };
+```
+
+Do not rely on a pattern for a secret that must never be reachable: keep it outside every root (see *Platform Notes*
+for the spellings that cannot be matched on a volume that is not known to be local, and threat model R21 and R34).
 
 ## Granting a Single File
 
@@ -780,7 +855,8 @@ dangling link, is `Exists` (or `NotFound` at `within` when the folder where its 
 folder is created from a link's text. A file root or a read-only scope is `Denied`. When durable, the parent of each
 created folder is flushed on Linux and macOS. The throwing form refuses a creation reached with reduced guarantees with
 `NetworkRefused`, before anything is created, in a scope that reports race safety; the `Try` form performs and marks it.
-No fault is new, and `ScratchDirectory.CreateFolder` is a different method: a fixture helper that returns a path.
+No fault is new. With deny patterns, a denied folder is `Denied` also when it already exists, and nothing is created.
+`ScratchDirectory.CreateFolder` is a different method: a fixture helper that returns a path.
 
 ## Moving or Renaming a File or Folder
 
@@ -832,7 +908,9 @@ temporary name. A folder moved into itself or into its own subtree is `Unsupport
 refused with `NotRegularFile` (the place of a root that cannot be determined refuses too). The file of a file root, as
 source or destination, is `Denied`, and so is every move in a read-only scope. **A move between two mounted file
 systems is refused with `MountCrossing` and never copies**: copy the content to the destination and then delete the
-original.
+original. With deny patterns, both ends are checked as they will be after the move: a denied source, a destination in
+a denied area, and a folder whose content would be denied after the move (or is denied now) are refused with `Denied`
+before any folder is created (see *Withholding Parts of a Root With Deny Patterns*).
 
 When a move fails, the first of the usual faults is reported (the gates of both paths, the walk of the source and then
 of the destination folders, the rules of the names, then the move's own checks: a missing source is `NotFound`). On
@@ -955,7 +1033,10 @@ target is untouched. It clears the read-only attribute on Windows where needed. 
 and a contained scope refuses a path outside the roots. **A root is never deleted** (decision C16): a folder that is a
 root or holds a nested root (or the folder of a file root's file) is refused with `NotRegularFile` before anything is
 removed, and the file of a file root is `Denied`; delete the part of the tree that holds no root instead. This is
-decided by file identity, so every spelling of the folder gives the same refusal.
+decided by file identity, so every spelling of the folder gives the same refusal. With deny patterns (see *Withholding
+Parts of a Root With Deny Patterns*), a folder whose tree holds a denied entry is refused with `Denied` before the first
+removal, so nothing is deleted, and an entry that matches a pattern is never removed, also when it appeared after the
+check.
 
 ## Temporary Work
 

@@ -1132,6 +1132,45 @@ public partial class FileScopeTests
     }
 
     /// <summary>
+    ///     Validates that a tree deletion of a folder whose mount cannot be told (a mount query that fails) is refused with
+    ///     MountCrossing and deletes nothing, because the folder is not proved to be on the mount of the folder that holds
+    ///     it (fail closed), while the same deletion of a folder whose mount is known works.
+    /// </summary>
+    [Fact]
+    public void FileScope_DeleteTree_UnknownMountId_RefusedMountCrossingNothingDeleted()
+    {
+        var platform = FileSystemPrimitives.ForCurrentPlatform();
+        Assert.SkipWhen(platform is ManagedPrimitives, "no native primitives on this platform");
+        Assert.SkipWhen((platform.Capabilities & PrimitiveCapabilities.HandleMount) == 0, "the platform reports no mounts");
+
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange: the mount of root/unknown cannot be told, that of root/known can
+            using var tree = new TestTree();
+            tree.Write("unknown/a/f.txt", "F");
+            tree.Write("known/a/f.txt", "F");
+            var unknown = tree.R("unknown");
+            var primitives = new FaultInjectingPrimitives(platform)
+            {
+                MapMountId = (real, mount) => string.Equals(real, unknown, StringComparison.OrdinalIgnoreCase) ? null : mount,
+            };
+            using var scope = tree.OpenScope(mode, primitives);
+
+            // Act
+            var refused = scope.TryDeleteTree("unknown", out var decision);
+            var works = scope.TryDeleteTree("known", out var knownDecision);
+
+            // Assert
+            var label = mode.ToString();
+            Assert.False(refused, label);
+            Assert.Equal(PathFault.MountCrossing, decision.Fault);
+            Assert.True(File.Exists(tree.R("unknown/a/f.txt")), label);
+            Assert.True(works, knownDecision.Message);
+            Assert.False(Directory.Exists(tree.R("known")), label);
+        }
+    }
+
+    /// <summary>
     ///     Validates that a folder on another local mount inside a root is used when the caller adds the mounted folder as
     ///     a root of its own, named outside the other root (a bind mount makes it one file-system object with the name
     ///     inside the root): reads, listings, writes, and globs below it are allowed in both contained modes. A root that

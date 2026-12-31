@@ -153,6 +153,63 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>
+    ///     Makes a root-relative folder one that the process cannot list: on Linux and macOS its mode becomes 000, and on
+    ///     Windows an access control entry denies the current user listing it. A test that needs the folder to be
+    ///     unreadable skips itself when <see cref="CanList"/> still lists it (running as root, or a file system that
+    ///     enforces neither).
+    /// </summary>
+    /// <param name="relative">The folder, root-relative.</param>
+    /// <returns>A guard that restores access when disposed, before the tree is removed.</returns>
+    public IDisposable MakeUnreadable(string relative)
+    {
+        var folder = R(relative);
+        if (OperatingSystem.IsWindows())
+        {
+            return DenyListing(folder);
+        }
+
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        return new RestoreMode(folder);
+    }
+
+    /// <summary>
+    ///     Adds an access control entry that denies the current user listing a folder.
+    /// </summary>
+    /// <param name="folder">The full path of the folder.</param>
+    /// <returns>A guard that removes the entry when disposed.</returns>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static RestoreAcl DenyListing(string folder)
+    {
+        var info = new DirectoryInfo(folder);
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var rule = new System.Security.AccessControl.FileSystemAccessRule(
+            user,
+            System.Security.AccessControl.FileSystemRights.ListDirectory,
+            System.Security.AccessControl.AccessControlType.Deny);
+        var security = info.GetAccessControl();
+        security.AddAccessRule(rule);
+        info.SetAccessControl(security);
+        return new RestoreAcl(info, rule);
+    }
+
+    /// <summary>
+    ///     Removes the access control entry that <see cref="MakeUnreadable"/> added to a folder.
+    /// </summary>
+    /// <param name="info">The folder.</param>
+    /// <param name="rule">The entry that denies listing.</param>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private sealed class RestoreAcl(DirectoryInfo info, System.Security.AccessControl.FileSystemAccessRule rule) : IDisposable
+    {
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            var security = info.GetAccessControl();
+            security.RemoveAccessRule(rule);
+            info.SetAccessControl(security);
+        }
+    }
+
+    /// <summary>
     ///     Tells whether the process can list a folder, which it can when it ignores permission bits (running as root).
     /// </summary>
     /// <param name="folder">The full path of the folder.</param>
@@ -336,6 +393,7 @@ internal sealed class TestTree : IDisposable
     ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
     /// </param>
     /// <param name="durability">What the writers over the core promise after a power loss.</param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The opened scope core.</returns>
     public TestScope Open(
         LinkMode mode,
@@ -343,12 +401,13 @@ internal sealed class TestTree : IDisposable
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
         bool acceptReducedGuarantees = false,
-        Durability durability = Durability.Durable)
+        Durability durability = Durability.Durable,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var roots = mode == LinkMode.Follow ? Array.Empty<string>() : new[] { Root };
         var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees || primitives is ManagedPrimitives);
-        var evaluator = new AccessEvaluator(rootSet, allowHardLinks);
+        var evaluator = new AccessEvaluator(rootSet, allowHardLinks, deny: DenyRules.Create(denyPatterns ?? [], rootSet.Rules));
         return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath)) { Durability = durability };
     }
 
@@ -364,6 +423,7 @@ internal sealed class TestTree : IDisposable
     /// </param>
     /// <param name="readOnly">True for a read-only scope.</param>
     /// <param name="durability">What the scope's atomic writes promise after a power loss.</param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The scope; dispose it before the tree.</returns>
     public Scope OpenScope(
         LinkMode mode,
@@ -372,7 +432,8 @@ internal sealed class TestTree : IDisposable
         bool allowHardLinks = false,
         bool acceptReducedGuarantees = false,
         bool readOnly = false,
-        Durability durability = Durability.Durable)
+        Durability durability = Durability.Durable,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var options = new ScopeOptions
@@ -384,6 +445,7 @@ internal sealed class TestTree : IDisposable
             AcceptReducedGuarantees = acceptReducedGuarantees || primitives is ManagedPrimitives,
             ReadOnly = readOnly,
             Durability = durability,
+            DenyPatterns = denyPatterns ?? [],
         };
         return Scope.Create(options, primitives, useKernelFastPath);
     }
@@ -400,6 +462,7 @@ internal sealed class TestTree : IDisposable
     /// <param name="acceptReducedGuarantees">
     ///     True to accept reduced guarantees (always accepted for the managed primitives, which have none).
     /// </param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The opened scope core.</returns>
     public TestScope OpenRoots(
         LinkMode mode,
@@ -407,11 +470,12 @@ internal sealed class TestTree : IDisposable
         IFileSystemPrimitives? primitives = null,
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
-        bool acceptReducedGuarantees = false)
+        bool acceptReducedGuarantees = false,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var rootSet = RootSet.Open(primitives, Root, roots, mode, acceptReducedGuarantees || primitives is ManagedPrimitives);
-        var evaluator = new AccessEvaluator(rootSet, allowHardLinks);
+        var evaluator = new AccessEvaluator(rootSet, allowHardLinks, deny: DenyRules.Create(denyPatterns ?? [], rootSet.Rules));
         return new TestScope(rootSet, new PathWalker(rootSet, evaluator, useKernelFastPath));
     }
 
@@ -424,6 +488,7 @@ internal sealed class TestTree : IDisposable
     /// <param name="useKernelFastPath">False to force the component walk.</param>
     /// <param name="allowHardLinks">True to allow hard-linked files.</param>
     /// <param name="readOnly">True for a read-only scope.</param>
+    /// <param name="denyPatterns">The deny patterns of the scope, or <see langword="null"/> for none.</param>
     /// <returns>The scope; dispose it before the tree.</returns>
     public Scope OpenScopeRoots(
         LinkMode mode,
@@ -431,7 +496,8 @@ internal sealed class TestTree : IDisposable
         IFileSystemPrimitives? primitives = null,
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
-        bool readOnly = false)
+        bool readOnly = false,
+        IReadOnlyList<string>? denyPatterns = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var options = new ScopeOptions
@@ -442,6 +508,7 @@ internal sealed class TestTree : IDisposable
             AllowHardLinks = allowHardLinks,
             AcceptReducedGuarantees = primitives is ManagedPrimitives,
             ReadOnly = readOnly,
+            DenyPatterns = denyPatterns ?? [],
         };
         return Scope.Create(options, primitives, useKernelFastPath);
     }

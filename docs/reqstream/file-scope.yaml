@@ -520,7 +520,8 @@ sections:
           In the contained link modes, where the platform reports mounts, the library shall refuse with the
           MountCrossing fault, whether or not the caller accepted reduced guarantees, every operation and glob that
           would use an entry on another mounted local file system than the folder that contains it (a bind mount or
-          another volume mounted inside a root), unless the mounted folder is itself an allowed root.
+          another volume mounted inside a root), unless the mounted folder is itself an allowed root, and shall treat a
+          folder whose mount cannot be told as being on another mount when it deletes a tree.
         tags: [system, security]
         justification: |
           A bind mount of an outside folder inside a root keeps the device number and makes the real path of every
@@ -540,6 +541,7 @@ sections:
           - FileScope_ContainedGlob_FolderOnAnotherMount_RefusedNothingListed
           - FileScope_ContainedRead_FileOnAnotherMount_RefusedMountCrossing
           - FileScope_ContainedWrite_FolderOnAnotherMount_RefusedNothingChanged
+          - FileScope_DeleteTree_UnknownMountId_RefusedMountCrossingNothingDeleted
           - FileScope_Contained_MountAddedAsRoot_Allowed
           - "ubuntu@FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing"
           - "macos@FileScope_Contained_LocalMountUnderLocalRoot_RefusedMountCrossing"
@@ -632,17 +634,147 @@ sections:
 
       - id: FileScope-System-AccessRules
         title: >-
-          The library shall distinguish read access from write access and shall refuse every write, creation, and
-          deletion in a scope that allows only reading.
+          The library shall distinguish read access from write access, shall refuse every write, creation, and
+          deletion in a scope that allows only reading, and in the contained link modes shall refuse every operation
+          on a path that a deny pattern of the scope matches (FileScope-System-DenyPatterns).
         tags: [system]
         justification: |
-          Agent hosts grant read-only folders (AgentKit PathRule). The deny patterns that exclude subtrees
-          such as '.git' and secret stores from otherwise allowed roots arrive in a later step that uses the
-          Glob subsystem's pattern lists.
+          Agent hosts grant read-only folders (AgentKit PathRule) and exclude subtrees such as '.git' and secret
+          stores from otherwise allowed roots (the interim AgentKit deny filter). Both are rules that only narrow
+          what a scope allows: the library provides them as scope options, the read-only access and the deny
+          patterns (FileScope issue 58, decision C17), so a host states them once and every operation honors them.
         children:
           - FileScope-Policy-AccessRules
         tests:
           - FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied
+          - FileScope_DenyPatterns_EveryOperation_DeniedAtWithinAndBlock
+
+      - id: FileScope-System-DenyPatterns
+        title: >-
+          In the within and block modes the library shall refuse with the Denied fault every operation on an entry that
+          a deny pattern of the scope matches or that lies below a folder one matches: a read or query, a listing, a
+          write, a creation, a deletion, and a move. It shall decide on the real path of the entry that was opened,
+          relative to the root that grants the access (the deepest root when roots are nested), and never on the
+          spelling the caller wrote; it shall never deny a root itself; it shall refuse deny patterns at the follow
+          level with the InvalidOption fault when the scope is created, because that level has no roots to anchor them
+          to; and it shall behave exactly as before in a scope that has none.
+        tags: [system, security]
+        justification: |
+          Agent hosts exclude subtrees such as '.git' and secret stores from otherwise allowed roots, and an exclusion
+          that only some operations honor, or that is decided on a spelling, is a bypass (FileScope issue 58, decision
+          C17, threat model R21). The pattern is matched on the real path of the opened entry, so a link, a case
+          variant, or another spelling of the same entry cannot avoid it, and a folder that matches withholds
+          everything inside it, new names included. Patterns are anchored to the root, so a pattern means the same
+          thing in every scope that grants that root; with nested roots the deepest root is the anchor (the pattern is
+          written per anchor). The follow level has no boundary, so a pattern there would only promise what cannot be
+          kept and is refused instead of ignored. A deny pattern only refuses and never allows, so the rule narrows
+          every other guarantee and relaxes none.
+        children:
+          - FileScope-Policy-DenyPatterns
+          - FileScope-Writing-DenyPatterns
+        tests:
+          - FileScope_DenyPatterns_AtFollow_ThrowsInvalidOption
+          - FileScope_DenyPatterns_EveryOperation_DeniedAtWithinAndBlock
+          - FileScope_DenyPatterns_DeniedAncestor_DeniesEverythingBelowIncludingNewNames
+          - FileScope_DenyPatterns_NestedRoots_AnchoredToDeepestRoot
+          - FileScope_DenyPatterns_NoPatterns_BehaviorUnchanged
+
+      - id: FileScope-System-DenyPatternsLinks
+        title: >-
+          In the within mode a link into a denied folder, and a write through a link whose target is denied, shall be
+          refused with the Denied fault, decided on the real path of the target and never on the link's own name; in
+          the block mode the link shall be refused with the LinkRefused fault before anything behind it is looked at;
+          and a hard link to a denied file shall be refused with the HardLinkRefused fault unless the caller allowed
+          hard links.
+        tags: [system, security]
+        justification: |
+          A link planted in an allowed folder must not be a way into a denied one (FileScope issue 58, threat model
+          T5 and R21). At the within level the link is followed and the entry it lands on is what is decided, so a
+          link cannot turn a denied folder into an allowed read, listing, or write; at the block level no link is
+          entered, so the denied content is never read. A hard link is another name of the same file and no path check
+          can see it, so it is refused by the existing hard-link rule; a caller that allows hard links accepts that a
+          denied file is reachable under its other name, a residual risk (R34) that is stated and tested.
+        children:
+          - FileScope-Policy-DenyPatterns
+          - FileScope-Writing-DenyPatterns
+        tests:
+          - FileScope_DenyPatterns_LinkIntoDeniedFolder_DeniedAtWithin_LinkRefusedAtBlock
+          - FileScope_DenyPatterns_WriteThroughLinkToDeniedTarget_DeniedAtWithin
+          - FileScope_DenyPatterns_HardLinkIntoDeniedFile_RefusedByDefault
+
+      - id: FileScope-System-DenyPatternsMoves
+        title: >-
+          A move shall be refused with the Denied fault when either of its ends is denied, the source or the destination
+          as it will be after the move, also when the destination's folders do not exist yet, and a move of a folder
+          shall be refused when a denied entry lies in it as it stands or would lie in it after the move, because the
+          patterns are anchored to the root (the anchor shift); a tree deletion shall be refused with the Denied fault, before anything is deleted,
+          when the folder or anything below it is denied or a folder below it cannot be read, so that a denied entry could not be ruled out. A refusal shall create nothing, move nothing, and delete
+          nothing.
+        tags: [system, security]
+        justification: |
+          A move is how a denied entry would be made allowed, or an allowed one made denied: moving a file out of a
+          denied folder, or into one, and moving a folder so that a pattern anchored to the root starts or stops
+          matching what is inside it (FileScope issue 58, decision C17, threat model R21). Both ends are therefore
+          decided, and a folder's contents are scanned before and after, so no move changes what a pattern protects.
+          A pattern written by name ('**/.git') matches at any depth, so it survives the move and does not make every
+          folder move a refusal. A tree deletion that stopped part way at a denied entry would already have deleted what
+          lies above it, so the scan is done up front and a refusal deletes nothing.
+        children:
+          - FileScope-Policy-Move
+          - FileScope-Writing-Move
+          - FileScope-Writing-TreeDeletion
+        tests:
+          - FileScope_DenyPatterns_MoveIntoAndOutOfDeniedArea_Denied
+          - FileScope_DenyPatterns_FolderMove_AnchorShift_RefusedWhenSubtreeHoldsDenied
+          - FileScope_DenyPatterns_FolderMove_NameAnchoredPatternSurvivesMove
+          - FileScope_DenyPatterns_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted
+          - FileScope_DenyPatterns_UnreadableSubfolder_DeleteTreeAndMoveRefusedNothingChanged
+
+      - id: FileScope-System-DenyPatternsListings
+        title: >-
+          A listing shall omit an entry that a deny pattern matches and report it as a Refused diagnostic with the
+          Denied fault, a listing of a denied folder shall be refused as a whole, and a glob shall not match a denied
+          file or list a denied folder and shall report each as a Refused diagnostic with the Denied fault, sorted
+          deterministically.
+        tags: [system, security]
+        justification: |
+          A host must be able to tell that an entry was withheld, as for any other refusal, and must never see the
+          withheld entry as a match or a plain absence (FileScope issue 58, decision C17). The diagnostic names the
+          entry, so a host that must not disclose the names of denied entries must not forward diagnostics (threat
+          model R34); a silent omission would be a result that is short without saying so (decision C6).
+        children:
+          - FileScope-Policy-Listing
+          - FileScope-Traversal-DeniedEntries
+        tests:
+          - FileScope_DenyPatterns_ListingAndGlob_DeniedEntriesReportedAsDiagnostics
+
+      - id: FileScope-System-DenyPatternsAliases
+        title: >-
+          Another spelling of a denied entry shall not avoid a deny pattern: a different case, a short (8.3) alias, an
+          extended-length prefix, a trailing dot or space, and an alternate data stream name shall reach the entry
+          and be refused with the Denied fault, or be refused as the invalid name, stream, or short name they are,
+          never allowed; and where a file system could name a denied entry by a short alias the library cannot
+          resolve, a name shaped like an alias shall be refused with the ShortName fault.
+        tags: [system, security]
+        justification: |
+          Every spelling hazard of FileScope issue 38 is a way to reach a denied entry under a name the pattern does not
+          spell. Case is ignored for patterns on every platform and file system, since over-blocking is safe and
+          under-blocking is not. On Windows the real path of the opened entry is the on-disk long name, so an alias
+          resolves to the name the pattern is matched against; a stream or a trailing dot is refused by the lexical
+          rules before it could reach a different entry. On Linux and macOS the real path of a case-insensitive or
+          alias-capable volume echoes the spelling that was looked up (measured on a Windows drive mounted in WSL), so
+          the library refuses an alias-shaped name on a file system that is not local, rather than guess (decision
+          C17, threat model R21 and R34).
+        children:
+          - FileScope-Policy-DenyPatterns
+          - FileScope-Writing-DenyPatterns
+        tests:
+          - FileScope_DenyPatterns_CaseVariants_Denied
+          - "windows@FileScope_DenyPatterns_Windows_ShortNameAliasOfDeniedName_Refused"
+          - "windows@FileScope_DenyPatterns_Windows_ShortNameAliasInLinkTarget_Refused"
+          - "windows@FileScope_DenyPatterns_Windows_ExtendedPrefixTrailingDotSpaceAndStream_CannotAvoidDeny"
+          - "ubuntu@FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName"
+          - "macos@FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName"
 
       - id: FileScope-System-ContainedListing
         title: >-
@@ -1243,7 +1375,8 @@ sections:
           A move between two mounted file systems, or of a folder that is itself another mount, shall be refused with
           the MountCrossing fault, never copied, and without creating any folder when the crossing is decided before the
           rename; the crossing is refused whether the platform reports it before the rename or the rename itself reports
-          it (a failure of the rename itself can leave the folders it created, as a write can).
+          it (a failure of the rename itself can leave the folders it created, as a write can), and a move between
+          folders whose mounts cannot be told shall be refused the same way.
         tags: [system, security]
         justification: |
           A rename cannot cross a mount, and a copy followed by a delete would be a different, non-atomic operation that
@@ -1255,6 +1388,7 @@ sections:
           - FileScope-Primitives-MoveName
         tests:
           - FileScope_Move_BetweenMounts_MountCrossingNothingCopiedNoFolderCreated
+          - FileScope_Move_UnknownMountId_MountCrossingNothingMoved
           - "ubuntu@FileScope_Move_RealOtherFileSystem_MountCrossingNothingCopied"
 
       - id: FileScope-System-MoveFaultOrder

@@ -50,3 +50,15 @@ fault.
     mode is `OutsideRoots`, and the outside folder remains.
   - `TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized` - with every tree-entry removal denied (injected) the call
     throws `UnauthorizedAccessException` and the file remains.
+- `FileScope-Writing-TreeDeleter-DenyScan` (issue 58, decision C17; the subtree is scanned after the root rule and
+  before the first removal):
+  - `TreeDeleter_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted` - a tree deletion is `Denied` up front when the
+    subtree holds a denied entry at any depth, so nothing is deleted (not even the entries that are not denied); a
+    denied top folder or name is refused by the reach; a tree that holds nothing denied is deleted whole.
+  - `TreeDeleter_DeleteTree_NoPatterns_Unchanged` - the control: a scope without deny patterns deletes a tree whose
+    names a pattern would have refused.
+- `FileScope-Writing-TreeDeleter-DenyRemoval` (issue 58, decision C17; each entry is matched again while it is removed):
+  - `TreeDeleter_DeleteTree_DeniedAppearsDuringDeletion_NotRemoved` - a denied entry that appears after the scan is
+    never
+    deleted: the deletion stops with `Denied` when it meets the entry, the entry and its content are kept, and only that
+    race can leave a partial deletion.

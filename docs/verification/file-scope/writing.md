@@ -141,3 +141,10 @@ refusal carries the expected `PathFault`.
     `NetworkRefused` when the refusal is asked for, and `root/mnt` still holds only its file and its old temporary file;
     without the request the
     same write proceeds and is marked reduced.
+- `FileScope-Writing-DenyPatterns` (issue 58, decision C17):
+  - `WritingSubsystem_DenyPatterns_EveryChangeRefusedBeforeAnyEffect` - every change of a denied name (a replacing
+    write, a creation, a folder creation, a deletion, a tree deletion, and a move at either end) is `Denied` before any
+    effect, so the tree is byte-for-byte what it was, in both contained modes, while the same changes of a name that is
+    not denied are made; the unit scenarios of *ParentWalker*, *OutputWriter*, and *TreeDeleter* cover the order of the
+    name check, the chain of folders still to be created, the subtree scan, and the race that adds a denied entry during
+    a deletion.

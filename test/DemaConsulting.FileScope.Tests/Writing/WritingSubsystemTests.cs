@@ -756,4 +756,58 @@ public class WritingSubsystemTests
         Assert.False(Directory.Exists(workspace));
         Assert.Equal(before, tree.OutsideSnapshot());
     }
+
+    /// <summary>
+    ///     Validates the Writing subsystem with deny patterns: every change of a denied name (a replacing write, a
+    ///     creation, a folder creation, a deletion, a tree deletion, and a move at either end) is refused with Denied
+    ///     before any effect, so the tree is byte-for-byte what it was, in both contained modes, while the same changes
+    ///     of a name that is not denied are made.
+    /// </summary>
+    [Fact]
+    public void WritingSubsystem_DenyPatterns_EveryChangeRefusedBeforeAnyEffect()
+    {
+        foreach (var mode in new[] { LinkMode.Within, LinkMode.Block })
+        {
+            // Arrange
+            using var tree = new TestTree();
+            tree.Write("docs/public.md", "P");
+            tree.Write("docs/secrets/key.txt", "K");
+            tree.Folder("docs/secrets/empty");
+            using var scope = tree.Open(mode, denyPatterns: ["docs/secrets/**"]);
+            var before = Tree(tree.Root);
+
+            // Act
+            var decisions = new List<PathDecision>
+            {
+                scope.Writer.WriteFile("docs/secrets/key.txt", "X"u8, refuseReduced: false),
+                scope.Writer.WriteFile("docs/secrets/a/b/new.txt", "X"u8, refuseReduced: false),
+                scope.Writer.CreateNew("docs/secrets/new.txt", refuseReduced: false).Decision,
+                scope.Writer.CreateFolder("docs/secrets/sub", refuseReduced: false).Decision,
+                scope.Writer.Delete("docs/secrets/key.txt", refuseReduced: false),
+                scope.Writer.DeleteEmptyFolder("docs/secrets/empty", refuseReduced: false),
+                scope.Deleter.DeleteTree("docs/secrets", refuseReduced: false),
+                scope.Deleter.DeleteTree("docs", refuseReduced: false),
+                scope.Writer.Move("docs/public.md", "docs/secrets/public.md", overwrite: false, refuseReduced: false),
+                scope.Writer.Move("docs/secrets/key.txt", "docs/key.txt", overwrite: false, refuseReduced: false),
+            };
+
+            // Assert
+            Assert.All(decisions, decision => Assert.Equal(PathFault.Denied, decision.Fault));
+            Assert.Equal(before, Tree(tree.Root));
+            Assert.True(scope.Writer.WriteFile("docs/new.txt", "N"u8, refuseReduced: false).IsAllowed, mode.ToString());
+            Assert.True(scope.Writer.Move("docs/new.txt", "docs/moved.txt", overwrite: false, refuseReduced: false).IsAllowed, mode.ToString());
+            Assert.True(scope.Writer.Delete("docs/moved.txt", refuseReduced: false).IsAllowed, mode.ToString());
+        }
+    }
+
+    /// <summary>
+    ///     Lists every entry below a folder with the content of each file.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <returns>The snapshot.</returns>
+    private static string Tree(string folder) => string.Join(
+        ";",
+        Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal)
+            .Select(entry => Path.GetRelativePath(folder, entry) + (File.Exists(entry) ? "=" + File.ReadAllText(entry) : "/")));
 }

@@ -177,10 +177,12 @@ issue 56) returns `(bool Created, PathDecision Decision)`:
    false.
 2. `StatChild` of the final name (denial thrown as for `Delete`). A missing name that is the target of a link at the
    written name (`ParentResult.ViaLink`, a dangling link) is `Exists`: nothing is created through a link.
-3. A missing name: `AccessEvaluator.CheckFolderCreation` (the place deny patterns will decide; it allows every name
-   today), then `Primitives.CreateFolder` relative to the parent handle: `Done` sets `Created` and, when durable,
-   flushes the parent; `Exists` (another creator won) re-reads the name and judges what is there; `NotFound` (the parent
-   vanished) is `Changed`; `AccessDenied` throws.
+3. A missing name: `AccessEvaluator.CheckFolderCreation` (the scope's deny patterns, decision C17: the real path of the
+   held parent is read again right before the creation, so a folder above it that was renamed since the reach is caught,
+   and a denied name creates nothing; a denied name is refused earlier by the reach whether or not it exists), then
+   `Primitives.CreateFolder` relative to the parent handle: `Done` sets `Created` and, when durable, flushes the parent;
+   `Exists` (another creator won) re-reads the name and judges what is there; `NotFound` (the parent vanished) is
+   `Changed`; `AccessDenied` throws.
 4. An existing name: a folder continues to step 5; a link is decided by the mode (the contained modes resolved or
    refused it in step 1, so a link read here appeared after and is `Changed`; at `Follow` the link is followed by path
    with `PathWalker.OpenFollowing`, and a link to a folder is a success while a link to a file or a dangling link is
@@ -209,11 +211,14 @@ follows a link, at the source or at the destination, and never copies:
 3. **Walk of the destination**:
    `Parents.ReachGated(destinationGate, destination, createMissing: true, refuseReduced, beforeCreate)` opens the
    destination's folder and creates the missing ones, but only after the move is decided: the `beforeCreate` callback
-   runs `DecideMove` once with the deepest existing folder, before the first folder is created (the destination name is
+   runs `DecideMove` once with the deepest existing folder and the names below it that lead to the destination (the
+   folders still to be created, then the final name), before the first folder is created (the destination name is
    then known to be free), so a move refused by a decision creates no folder; a refusal ends the reach with nothing
    created. A failure of the rename itself (step 5) can leave the folders created here. When the destination's folder
-   already exists the callback is not called and `DecideMove` runs now with that folder, reading the destination name in
-   it. The first fault of the two walks wins.
+   already exists the callback is not called and `DecideMove` runs now with that folder and the final name, reading the
+   destination name in it. The first fault of the two walks wins. Before the callback runs, the reach has already
+   decided the deny patterns on the whole chain of folders to be created plus the final name (`CheckDeniedName`), and
+   the walk has decided the denied folders on the way (see the Policy design's *Fault Precedence*).
 4. **`DecideMove`** takes every decision, in this order, and returns the first refusal:
    1. the name rules through `AccessEvaluator.CheckNameEntry` (decision C14, rules G1 and G2), on the metadata of the
       source name and then of the destination name, each read relative to its folder with `StatChild` and never
@@ -243,8 +248,12 @@ follows a link, at the source or at the destination, and never copies:
          of the source when hard links are allowed) is `Exists`; a folder source never replaces an existing entry
          (`Exists`); a destination that is a folder or a special file is never replaced (`Exists`, also with
          `overwrite`); a file or link name is replaced only when `overwrite` is true, and is otherwise `Exists`;
-   4. `AccessEvaluator.CheckMoveEnds` with a `MoveEnds` of both ends (the seam for the deny patterns of issue 58, which
-      re-check both the source and the destination and, for a folder, its contents; it allows everything today).
+   4. `AccessEvaluator.CheckMoveEnds` with a `MoveEnds` of both ends and the handles and names the deny rules need
+      (`SourceFolder`, `SourceName`, `DestinationFolder`, `DestinationNames`): with the scope's deny patterns (decision
+      C17) it re-reads the real path of both held folders and refuses a denied source, a denied destination as it will
+      be after the move (the folders still to be created included), and, for a folder, an entry in its subtree that is
+      denied where it is now or where it will be (the anchor shift), failing closed when the subtree cannot be proved
+      free; without deny patterns it allows every pair.
 
    `DecideMove`'s verdict: the decision, the source's metadata, the destination's metadata, and whether the move
    replaces an existing destination name. At `Within` and `Follow` a link at the destination, a folder link included, is
@@ -360,9 +369,13 @@ C16), then the removal. `DeleteIf` decides the root rule on the opened entry, af
 predicate runs, and a replacing write decides it in `InspectDestination` after the name rules and before any
 temporary file is created. `Move` decides the gates of both paths, then the walk of the source
 and of the destination, then the name rules of the source and of the existing destination, then its own checks
-(`NotFound`, the mounts, the roots, a folder into itself, `Exists`) and the seam `CheckMoveEnds`, and only then creates
-folders and renames (requirement `FileScope-Writing-OutputWriter-Move`). A link on the way and a hard-linked name beyond
-it is the link's
+(`NotFound`, the mounts, the roots, a folder into itself, `Exists`) and `CheckMoveEnds` (the deny patterns on both ends
+and a folder's subtree), and only then creates
+folders and renames (requirement `FileScope-Writing-OutputWriter-Move`). The deny patterns also decide earlier, per
+name, in the reach: a denied folder on the way is the walk's `Denied`, and each final name (and the chain of folders to
+be created) is decided by `CheckDeniedName` after the Windows name rules and before any change, so a denied name is
+`Denied` also when it does not exist (`Delete` of a denied missing name is `Denied`, not `NotFound`). A link on the way
+and a hard-linked name beyond it is the link's
 fault; a link at the name whose target is hard-linked is the link's fault at `Block` and `HardLinkRefused` at `Within`;
 an existing entry in a refused folder is the folder's fault, not `Exists`.
 
@@ -514,10 +527,12 @@ write through a link needs write access to the target's folder, not only the fil
 `UnauthorizedAccessException` otherwise.
 
 `Move` returns its refusals as decisions (`Exists`, `NotFound`, `MountCrossing`, `NotRegularFile`, `Denied`,
-`Unsupported`, `LinkRefused`, `HardLinkRefused`, `Changed`, `NetworkRefused`). A denial by the operating system
-(a metadata read, or `AccessDenied` from the rename) throws `UnauthorizedAccessException` naming the path as written
-(the source for the rename), and other operating-system errors propagate as `IOException`; nothing is copied, and
-folders created for the destination are only ever created after every decision allowed the move.
+`Unsupported`, `LinkRefused`, `HardLinkRefused`, `Changed`, `NetworkRefused`, and, for an alias-shaped name where an
+alias could reach a denied name, `ShortName`; a deny pattern is `Denied`, in every operation). A denial by the operating
+system (a metadata read, or `AccessDenied` from the rename) throws `UnauthorizedAccessException` naming the path as
+written (the source for the rename), and other operating-system errors propagate as `IOException`, those of the deny
+scan of a folder included; nothing is copied, and folders created for the destination are only ever created after every
+decision allowed the move.
 
 #### Dependencies
 
@@ -529,7 +544,8 @@ folders created for the destination are only ever created after every decision a
   decide on a name, `PathWalker.OpenFollowing` (a link in `CreateFolder` at `Follow`),
   `AccessEvaluator.CheckWriteName`, which `InspectDestination` uses (reached through `PathWalker.Evaluator`),
   `AccessEvaluator.CheckNameEntry`, which `Delete` and `Move` use, `AccessEvaluator.CheckFolderCreation`, which
-  `CreateFolder` uses, `AccessEvaluator.CheckMoveEnds` (with `MoveEnds`), which `Move` uses,
+  `CreateFolder` uses (the deny re-check right before the creation), `AccessEvaluator.CheckMoveEnds` (with `MoveEnds`),
+  which `Move` uses,
   `RootSet.IsRoot`, which `DeleteEmptyFolder` and `Move` use to refuse a held root, `RootSet.IsFileRootLeaf`,
   `RootSet.HoldsRoot`, and `RootSet.StandsInside`, which `Move` uses to decide by identity, and `Durability`
   (ScopeOptions), read through `ParentWalker.Durability`, which decides whether a write flushes its content and its

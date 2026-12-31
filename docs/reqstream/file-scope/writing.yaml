@@ -109,16 +109,21 @@ sections:
               when asked refuse with the NetworkRefused fault a move whose folders were reached with reduced guarantees.
             justification: |
               Decomposes FileScope-System-Move, FileScope-System-MoveLinks, FileScope-System-MoveHardLinks,
-              FileScope-System-MoveRoots, FileScope-System-MoveMounts, FileScope-System-MoveFaultOrder, and
-              FileScope-System-MoveRace (issue 57, decision C15). Both parents are held for the rename, so no folder on
+              FileScope-System-MoveRoots, FileScope-System-MoveMounts, FileScope-System-MoveFaultOrder,
+              FileScope-System-MoveRace (issue 57, decision C15), and FileScope-System-DenyPatternsMoves (issue 58,
+              decision C17). Both parents are held for the rename, so no folder on
               the way is resolved again, and a free destination is renamed exclusively, so a name created in between is
-              never overwritten; where the system cannot rename exclusively the move fails and nothing is moved.
+              never overwritten; where the system cannot rename exclusively the move fails and nothing is moved. The
+              deny patterns are decided for both names before the first folder is created, and for both ends again
+              before the rename, so a denied move creates and moves nothing.
             children:
               - FileScope-Writing-OutputWriter-Move
               - FileScope-Writing-ParentWalker-Gate
+              - FileScope-Writing-OutputWriter-DenyMove
             tests:
               - WritingSubsystem_Move_FilesFoldersAndLinks_MovedAsNamesDecidedByMode
               - WritingSubsystem_RefuseReduced_NoChangeInReducedFolder
+              - WritingSubsystem_DenyPatterns_EveryChangeRefusedBeforeAnyEffect
 
           - id: FileScope-Writing-DeleteEmptyFolder
             title: >-
@@ -265,21 +270,52 @@ sections:
             title: >-
               The Writing subsystem shall report the faults of one change in a fixed order: the gates before any folder
               is opened (a file root, and the file-system class of the root when the caller cannot report a reduction),
-              then the first fault of the walk from the root, then the rule of the final name (a link at the name, a
-              hard-linked name, a reserved device name under Windows rules), then the operation's own check (Exists for
-              an exclusive creation); a move applies the order across both of its paths, deciding the gates of both before
-              it walks either.
+              then the first fault of the walk from the root (a folder that a deny pattern matches included), then the
+              rule of the final name (a link at the name, a hard-linked name, a reserved device name under Windows
+              rules, and a name that a deny pattern matches, which is decided before anything is changed or read), then
+              the operation's own check (Exists for an exclusive creation); a move applies the order across both of its
+              paths, deciding the gates of both before it walks either.
             justification: |
               Decomposes FileScope-System-FaultPrecedence (FileScope issue 55) and FileScope-System-MoveFaultOrder (issue
               57). Every change reaches its folder and
               name through the same parent walk, so the order is one rule of the subsystem and not a property of each
               operation; the writer's own checks come last because they are made only at a name that the walk reached.
+              A deny pattern is decided on the real path of the folder, so it is not a gate: a denied folder is the
+              walk's fault, and a denied final name is decided right after the Windows name rules and before the entry is
+              looked at, so a denied name is Denied whether or not it exists (FileScope issue 58, decision C17).
             children:
               - FileScope-Writing-ParentWalker-Precedence
               - FileScope-Writing-OutputWriter-Precedence
               - FileScope-Writing-ParentWalker-Gate
+              - FileScope-Writing-ParentWalker-DenyName
             tests:
               - WritingSubsystem_FaultPrecedence_GateWalkFinalNameOperation_FirstFaultWins
+
+          - id: FileScope-Writing-DenyPatterns
+            title: >-
+              In the within and block modes the Writing subsystem shall refuse with the Denied fault every change whose
+              folder, final name, chain of folders still to be created, or link target a deny pattern of the scope
+              matches (a replacing write, an exclusive creation, a folder creation, a deletion, an empty-folder deletion,
+              a tree deletion, and both ends of a move), before any folder, temporary file, or entry is created, changed,
+              moved, or removed, deciding a name whether or not it exists, skipping a denied candidate and refusing a
+              denied folder in the stale-temporary cleanup, and make the same changes at a name that is not denied.
+            justification: |
+              Decomposes FileScope-System-DenyPatterns and FileScope-System-DenyPatternsLinks (FileScope issue 58,
+              decision C17). Every change reaches its folder and name through the one parent walk, so the folder is
+              decided by the walk and the final name by one check in the parent walker, before the first folder is
+              created; a refusal therefore leaves the tree as it was. A write through a link is decided again for the
+              target the link leads to, so a link cannot make a denied name a write target.
+            children:
+              - FileScope-Writing-ParentWalker-DenyName
+              - FileScope-Writing-ParentWalker-DenyChain
+              - FileScope-Writing-ParentWalker-DenyTarget
+              - FileScope-Writing-OutputWriter-DenyChanges
+              - FileScope-Writing-OutputWriter-DenyMove
+              - FileScope-Writing-OutputWriter-DenyCleanup
+              - FileScope-Writing-TreeDeleter-DenyScan
+              - FileScope-Writing-TreeDeleter-DenyRemoval
+            tests:
+              - WritingSubsystem_DenyPatterns_EveryChangeRefusedBeforeAnyEffect
 
           - id: FileScope-Writing-ScratchHelpers
             title: >-
@@ -328,16 +364,24 @@ sections:
             title: >-
               The Writing subsystem shall delete a file, a link, or a folder tree relative to its verified folder,
               entering folders without following links and removing a link inside the tree as the link, so that the
-              target of a link is never listed or touched.
+              target of a link is never listed or touched, and in the contained modes refuse with the Denied fault,
+              before it deletes anything, a tree that a deny pattern matches or that holds a denied entry, and never
+              remove a denied entry that appeared after that decision.
             justification: |
-              Decomposes FileScope-System-DeleteTree: tools remove work folders and agent hosts remove workspaces,
-              and a recursive delete that follows a link removes content the user never granted.
+              Decomposes FileScope-System-DeleteTree and FileScope-System-DenyPatternsMoves: tools remove work folders
+              and agent hosts remove workspaces, and a recursive delete that follows a link removes content the user never
+              granted. A delete that met a denied entry part way would already have removed what lies above and beside
+              it, so the subtree is decided up front, and each entry is matched again as it is removed (FileScope issue 58,
+              decision C17).
             children:
               - FileScope-Writing-TreeDeleter-DeleteTree
               - FileScope-Writing-TreeDeleter-Links
               - FileScope-Writing-TreeDeleter-Refusals
+              - FileScope-Writing-TreeDeleter-DenyScan
+              - FileScope-Writing-TreeDeleter-DenyRemoval
             tests:
               - WritingSubsystem_StreamingWriteAndTreeDeletion_PublishedDiscardedAndLinkSafe
+              - WritingSubsystem_DenyPatterns_EveryChangeRefusedBeforeAnyEffect
 
           - id: FileScope-Writing-RootsNeverChanged
             title: >-

@@ -48,11 +48,14 @@ reduced); the entries are sorted in ordinal order.
 opened (`DepthLimited` is reported). Then `PathWalker.OpenChild(folder, root, requested, name, ReadFolder)`: a link
 status goes to the link handling; a refusal is reported (a missing name is skipped: it no longer exists); an allowed
 folder is entered. A folder on another mount than the listed folder is refused by the policy walker with
-`MountCrossing` (reported as `Refused`, never listed), so the walk needs no mount check of its own.
+`MountCrossing` (reported as `Refused`, never listed), so the walk needs no mount check of its own. A folder whose real
+path a deny pattern matches is refused by the same decision (`Refused` with `Denied`, never listed): the walker asks
+nothing of the deny rules itself.
 
 **File entry** - `ListMatcher.Decide(child)`; an unselected file only counts toward an exclusion. In the follow mode a
 selected file is matched from the listing. In the contained modes it is opened with `OpenChild(..., Facts)` and
-decided like a metadata query (hard links, removed names, locality, containment); a refusal is a `Refused` diagnostic,
+decided like a metadata query (hard links, removed names, locality, containment, deny patterns); a refusal is a
+`Refused` diagnostic (a denied file is `Refused` with `Denied` and never matched),
 an allowed regular file is matched with the decision's reduced flag, and a name swapped for a link goes to the link
 handling.
 

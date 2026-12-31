@@ -14,8 +14,8 @@ sections:
               - id: FileScope-Policy-ScopeOptions-Defaults
                 title: >-
                   The ScopeOptions unit shall describe a scope as an immutable record, keeping its own copy of the roots
-                  and comparing them by value, whose defaults are the follow mode, no roots, writable, hard links
-                  refused in the contained modes, no reduced guarantees, and durable writes.
+                  and comparing them by value, whose defaults are the follow mode, no roots, no deny patterns, writable,
+                  hard links refused in the contained modes, no reduced guarantees, and durable writes.
                 justification: |
                   The defaults are the trusted scope of a command-line tool (decision C12); immutability lets one
                   description be shared and copied with changes. A record that kept the caller's roots collection
@@ -26,6 +26,22 @@ sections:
                   - ScopeOptions_Roots_SourceChangedAfterInit_OptionsUnchanged
                   - ScopeOptions_Equality_EqualRootValues_EqualWithSameHashCode
                   - ScopeOptions_Roots_Null_ThrowsArgumentNull
+                  - ScopeOptions_DenyPatterns_DefaultEmpty
+
+              - id: FileScope-Policy-ScopeOptions-DenyPatterns
+                title: >-
+                  The ScopeOptions unit shall carry the deny patterns of a scope as a list of glob patterns, empty by
+                  default, keeping its own copy so that a later change of the caller's list does not change the options,
+                  comparing the patterns by value in order, and refusing a null list with an ArgumentNullException.
+                justification: |
+                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). The patterns are text, like
+                  the roots, so the options stay a value that compares, copies, and loads from configuration; a list the
+                  caller could change after the scope was created would change what the scope protects.
+                tests:
+                  - ScopeOptions_DenyPatterns_DefaultEmpty
+                  - ScopeOptions_DenyPatterns_SourceChangedAfterInit_OptionsUnchanged
+                  - ScopeOptions_DenyPatterns_EqualByValueInOrder
+                  - ScopeOptions_DenyPatterns_NullValue_ThrowsArgumentNull
 
               - id: FileScope-Policy-ScopeOptions-LinkMode
                 title: >-
