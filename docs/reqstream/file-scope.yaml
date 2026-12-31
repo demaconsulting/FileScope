@@ -641,7 +641,7 @@ sections:
         justification: |
           A native call takes a name as text the marshaller converts: a 16-bit length wrapped, so a name of 32,779
           UTF-16 code units named the file called by its first 11, and the move, delete, replace, and create all acted on
-          a file a deny pattern protected (finding C1); a NUL ends a string early and an unpaired surrogate becomes
+          an existing file the caller never named (finding C1); a NUL ends a string early and an unpaired surrogate becomes
           another character. A decision on the name as written is then a decision on the wrong entry. One contract
           (decision A1), enforced in the policy and again at every primitive, makes the name decided the name acted on;
           a normalized, case-folded, or otherwise derived key is a policy value and never sent to the system.
@@ -650,7 +650,7 @@ sections:
           - FileScope-Primitives-NameContract
           - FileScope-Policy-NameContract
         tests:
-          - FileScope_DenyPatterns_OverlongNameWithDeniedPrefix_TooLongAndDeniedFileUntouched
+          - FileScope_OverlongName_WithExistingPrefix_TooLongAndPrefixFileUntouched
           - "windows@FileScope_SecurityMatrix_WindowsNameCells_GiveTheRecordedDecision"
           - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
 
@@ -691,185 +691,43 @@ sections:
 
       - id: FileScope-System-AccessRules
         title: >-
-          The library shall distinguish read access from write access, shall refuse every write, creation, and
-          deletion in a scope that allows only reading, and in the contained link modes shall refuse every operation
-          on a path that a deny pattern of the scope matches (FileScope-System-DenyPatterns).
+          The library shall distinguish read access from write access and shall refuse every write, creation, and
+          deletion in a scope that allows only reading.
         tags: [system]
         justification: |
-          Agent hosts grant read-only folders (AgentKit PathRule) and exclude subtrees such as '.git' and secret
-          stores from otherwise allowed roots (the interim AgentKit deny filter). Both are rules that only narrow
-          what a scope allows: the library provides them as scope options, the read-only access and the deny
-          patterns (FileScope issue 58, decision C17), so a host states them once and every operation honors them.
+          Agent hosts grant read-only folders (AgentKit PathRule). The rule only narrows what a scope allows: the
+          library provides it as a scope option, the read-only access, so a host states it once and every operation
+          honors it. Rules that exclude parts of a granted root are the host's policy and are not decided here.
         children:
           - FileScope-Policy-AccessRules
         tests:
           - FileScope_AccessRules_ReadOnlyScope_RefusesWritesWithDenied
-          - FileScope_DenyPatterns_EveryOperation_DeniedAtWithinAndBlock
-
-      - id: FileScope-System-DenyPatterns
-        title: >-
-          In the within and block modes the library shall refuse with the Denied fault every operation on an entry that
-          a deny pattern of the scope matches or that lies below a folder one matches: a read or query, a listing, a
-          write, a creation, a deletion, and a move. It shall decide on the real path of the entry that was opened,
-          relative to the root that grants the access (the deepest root when roots are nested), and never on the
-          spelling the caller wrote; it shall never deny a root itself; it shall refuse deny patterns at the follow
-          level with the InvalidOption fault when the scope is created, because that level has no roots to anchor them
-          to; and it shall behave exactly as before in a scope that has none.
-        tags: [system, security]
-        justification: |
-          Agent hosts exclude subtrees such as '.git' and secret stores from otherwise allowed roots, and an exclusion
-          that only some operations honor, or that is decided on a spelling, is a bypass (FileScope issue 58, decision
-          C17, threat model R21). The pattern is matched on the real path of the opened entry, so a link, a case
-          variant, or another spelling of the same entry cannot avoid it, and a folder that matches withholds
-          everything inside it, new names included. Patterns are anchored to the root, so a pattern means the same
-          thing in every scope that grants that root; with nested roots the deepest root is the anchor (the pattern is
-          written per anchor). The follow level has no boundary, so a pattern there would only promise what cannot be
-          kept and is refused instead of ignored. A deny pattern only refuses and never allows, so the rule narrows
-          every other guarantee and relaxes none.
-        children:
-          - FileScope-Policy-DenyPatterns
-          - FileScope-Writing-DenyPatterns
-        tests:
-          - FileScope_DenyPatterns_AtFollow_ThrowsInvalidOption
-          - FileScope_DenyPatterns_EveryOperation_DeniedAtWithinAndBlock
-          - FileScope_DenyPatterns_DeniedAncestor_DeniesEverythingBelowIncludingNewNames
-          - FileScope_DenyPatterns_NestedRoots_AnchoredToDeepestRoot
-          - FileScope_DenyPatterns_NoPatterns_BehaviorUnchanged
-
-      - id: FileScope-System-DenyPatternsLinks
-        title: >-
-          In the within mode a link into a denied folder, and a write through a link whose target is denied, shall be
-          refused with the Denied fault, decided on the real path of the target; in the block mode a link whose own
-          name is allowed and whose target is denied shall be refused with the LinkRefused fault before anything behind
-          it is looked at; a link whose own name a deny pattern matches shall be refused with the Denied fault in both
-          modes, for every operation, before the block level refuses the link; the denied name of a hard link to a
-          denied file shall be refused with the Denied fault, and the allowed name of such a hard link shall be refused
-          with the HardLinkRefused fault unless the caller allowed hard links, except where the real path of a
-          hard-linked file may name any of its links (macOS) and the name cannot be told, where it shall be refused with
-          the Denied fault, also under the allowance.
-        tags: [system, security]
-        justification: |
-          A link planted in an allowed folder must not be a way into a denied one (FileScope issue 58, threat model
-          T5 and R21). At the within level the link is followed and the entry it lands on is what is decided, so a
-          link cannot turn a denied folder into an allowed read, listing, or write; at the block level no link is
-          entered, so the denied content is never read. A link whose own name is denied is Denied, not LinkRefused,
-          so the reason does not depend on the level or on the operation (decision C14, G7). A hard link is another
-          name of the same file and no path check can see it, so it is refused by the existing hard-link rule when
-          its own name is allowed; a caller that allows hard links accepts that a denied file is reachable under its
-          other name, a residual risk (R34) that is stated and tested. Where the name that opened a hard-linked file
-          cannot be told, deny fails closed before the hard-link rule, and both are refusals.
-        children:
-          - FileScope-Policy-DenyPatterns
-          - FileScope-Writing-DenyPatterns
-        tests:
-          - FileScope_DenyPatterns_LinkIntoDeniedFolder_DeniedAtWithin_LinkRefusedAtBlock
-          - FileScope_DenyPatterns_WriteThroughLinkToDeniedTarget_DeniedAtWithin
-          - FileScope_DenyPatterns_HardLinkIntoDeniedFile_RefusedByDefault
-          - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation
-
-      - id: FileScope-System-DenyPatternsMoves
-        title: >-
-          A move shall be refused with the Denied fault when either of its ends is denied, the source or the destination
-          as it will be after the move, also when the destination's folders do not exist yet, and a move of a folder
-          shall be refused when a denied entry lies in it as it stands or would lie in it after the move, because the
-          patterns are anchored to the root (the anchor shift); a tree deletion shall be refused with the Denied fault, before anything is deleted,
-          when the folder or anything below it is denied or a folder below it cannot be read, so that a denied entry could not be ruled out. A refusal shall create nothing, move nothing, and delete
-          nothing.
-        tags: [system, security]
-        justification: |
-          A move is how a denied entry would be made allowed, or an allowed one made denied: moving a file out of a
-          denied folder, or into one, and moving a folder so that a pattern anchored to the root starts or stops
-          matching what is inside it (FileScope issue 58, decision C17, threat model R21). Both ends are therefore
-          decided, and a folder's contents are scanned before and after, so no move changes what a pattern protects.
-          A pattern written by name ('**/.git') matches at any depth, so it survives the move and does not make every
-          folder move a refusal. A tree deletion that stopped part way at a denied entry would already have deleted what
-          lies above it, so the scan is done up front and a refusal deletes nothing.
-        children:
-          - FileScope-Policy-Move
-          - FileScope-Writing-Move
-          - FileScope-Writing-TreeDeletion
-        tests:
-          - FileScope_DenyPatterns_MoveIntoAndOutOfDeniedArea_Denied
-          - FileScope_DenyPatterns_FolderMove_AnchorShift_RefusedWhenSubtreeHoldsDenied
-          - FileScope_DenyPatterns_FolderMove_NameAnchoredPatternSurvivesMove
-          - FileScope_DenyPatterns_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted
-          - FileScope_DenyPatterns_UnreadableSubfolder_DeleteTreeAndMoveRefusedNothingChanged
-
-      - id: FileScope-System-DenyPatternsListings
-        title: >-
-          A listing shall omit an entry that a deny pattern matches and report it as a Refused diagnostic with the
-          Denied fault, a listing of a denied folder shall be refused as a whole, and a glob shall not match a denied
-          file or list a denied folder and shall report each as a Refused diagnostic with the Denied fault, sorted
-          deterministically.
-        tags: [system, security]
-        justification: |
-          A host must be able to tell that an entry was withheld, as for any other refusal, and must never see the
-          withheld entry as a match or a plain absence (FileScope issue 58, decision C17). The diagnostic names the
-          entry, so a host that must not disclose the names of denied entries must not forward diagnostics (threat
-          model R34); a silent omission would be a result that is short without saying so (decision C6).
-        children:
-          - FileScope-Policy-Listing
-          - FileScope-Traversal-DeniedEntries
-        tests:
-          - FileScope_DenyPatterns_ListingAndGlob_DeniedEntriesReportedAsDiagnostics
-
-      - id: FileScope-System-DenyPatternsAliases
-        title: >-
-          Another spelling of a denied entry shall not avoid a deny pattern: a different case, a short (8.3) alias, an
-          extended-length prefix, a trailing dot or space, and an alternate data stream name shall reach the entry
-          and be refused with the Denied fault, or be refused as the invalid name, stream, or short name they are,
-          never allowed; and where a file system could name a denied entry by a short alias the library cannot
-          resolve, a name shaped like an alias shall be refused with the ShortName fault, which includes a FAT volume
-          on Linux or macOS (recognized by its detected type, never by the path text).
-        tags: [system, security]
-        justification: |
-          Every spelling hazard of FileScope issue 38 is a way to reach a denied entry under a name the pattern does not
-          spell. Case is ignored for patterns on every platform and file system, since over-blocking is safe and
-          under-blocking is not. On Windows the real path of the opened entry is the on-disk long name, so an alias
-          resolves to the name the pattern is matched against; a stream or a trailing dot is refused by the lexical
-          rules before it could reach a different entry. On Linux and macOS the real path of a case-insensitive or
-          alias-capable volume echoes the spelling that was looked up (measured on a Windows drive mounted in WSL), so
-          the library refuses an alias-shaped name on a file system that is not local, rather than guess (decision
-          C17, threat model R21 and R34).
-        children:
-          - FileScope-Policy-DenyPatterns
-          - FileScope-Writing-DenyPatterns
-        tests:
-          - FileScope_DenyPatterns_CaseVariants_Denied
-          - "windows@FileScope_DenyPatterns_Windows_ShortNameAliasOfDeniedName_Refused"
-          - "windows@FileScope_DenyPatterns_Windows_ShortNameAliasInLinkTarget_Refused"
-          - "windows@FileScope_DenyPatterns_Windows_ExtendedPrefixTrailingDotSpaceAndStream_CannotAvoidDeny"
-          - "ubuntu@FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName"
-          - "macos@FileScope_DenyPatterns_NonLocalFileSystem_AliasShapedName_RefusedAsShortName"
-          - "ubuntu@FileScope_DenyPatterns_FatFileSystem_AliasOfDeniedName_RefusedAsShortNameLikeWindows"
-          - "macos@FileScope_DenyPatterns_FatFileSystem_AliasOfDeniedName_RefusedAsShortNameLikeWindows"
 
       - id: FileScope-System-InvalidCodePoints
         title: >-
           A pattern with an unpaired surrogate or U+FFFE shall be refused with the InvalidPattern fault, never an
-          undocumented exception; a name with such a code point shall match no pattern without deny patterns; and with
-          deny patterns a name with one, met as a final name, in a listing, in the scan of a move or a tree deletion, or
-          on the disk, shall be refused with the Denied fault (fail closed) and reported by a listing or a glob, changing
-          nothing.
+          undocumented exception; a name with such a code point shall match no pattern and never throw, and a listing
+          shall still return the entry; and a written path whose final name is not valid text for the platform (an
+          unpaired surrogate on Linux and macOS) shall be refused with the InvalidName fault before any change, while
+          on Windows, where such a name is legal, it shall satisfy the native name contract.
         tags: [system, security]
         justification: |
           A name is matched in Unicode normalization form C, which the runtime refuses for these code points (FileScope
           issue 44), and NTFS can store such a name. A pattern that cannot match is refused where it is written. A name
-          matched without its normalization could avoid a pattern that matches its normalized spelling, so where a deny
-          decision rests on the name it cannot be proved free of the patterns and is refused, with the fault of every
-          other name that cannot be proved (decision C17, threat model R34). Without deny patterns the name is simply no
-          path a pattern selects, consistent with the answer of false for any text that cannot be normalized.
+          with no normalized form is simply no path a pattern selects, consistent with the answer of false for any text
+          that cannot be normalized; a listing reports what the folder holds and does not hide the entry. A name that
+          the file system could never hold as text is refused by the native name contract before the operating
+          system sees it, so no operation acts on another name than the one that was decided.
         children:
           - FileScope-Glob-Syntax
-          - FileScope-Policy-DenyPatterns
-          - FileScope-Traversal-DeniedEntries
-          - FileScope-Writing-DenyPatterns
+          - FileScope-Policy-Listing
+          - FileScope-Policy-NameContract
+          - FileScope-Traversal-UnnormalizableNames
         tests:
           - FileScope_InvalidCodePointPattern_EveryEntryPoint_InvalidPattern
           - FileScope_PlainMatching_InvalidCodePointInName_MatchesNothingNeverThrows
-          - FileScope_DenyPatterns_InvalidCodePointInEntryName_FailsClosedInListGlobScanAndMove
-          - FileScope_DenyPatterns_InvalidCodePointInFinalName_DeniedBeforeAnyChange
-          - "windows@FileScope_DenyPatterns_InvalidCodePointNameOnDisk_DeniedFailClosed"
+          - FileScope_List_InvalidCodePointInEntryName_ListedWhileGlobMatchesNothing
+          - FileScope_InvalidCodePointInFinalName_RefusedWithInvalidNameBeforeAnyChange
 
       - id: FileScope-System-ContainedListing
         title: >-
@@ -1234,26 +1092,23 @@ sections:
           contained levels a short name, a name that ends in a dot or a space, a network form, and a path outside every
           root; then a read-only scope and a file root for a change, both Denied; then the file-system class of the root
           when the caller cannot report a reduction), for both paths of a move before either is walked; (2) the walk
-          from the root, one folder at a time, the first fault winning, where at each name a link whose own name a deny
-          pattern refuses is Denied before the link is refused by the level, and each opened entry is decided in the
-          order kind, locality, a removed name, the real path under a root, the deny patterns on the real path, the
-          hard-link rule of a read, and the spelling of the real path; (3) the final name of a change, which is not
-          opened: the Windows name rules, then the deny patterns on the final name, then a link at the name; (4) the
+          from the root, one folder at a time, the first fault winning, where each opened entry is decided in the
+          order kind, locality, a removed name, the real path under a root, the hard-link rule of a read, and the
+          spelling of the real path; (3) the final name of a change, which is not opened: the native name contract and
+          the Windows name rules, then a link at the name; (4) the
           rules of the name's entry, from its metadata: a missing name and a kind that does not fit, a link the
           operation acts on as a name, a hard-linked name, and then the roots by identity (decision C16); and (5) the
-          operation's own checks (Exists, NotEmpty, for a move the mounts, the roots, a folder moved into itself, the
-          existing destination and then the deny patterns of both ends, and for a tree deletion the scan for a denied
-          entry and then, at the block level, the scan for a link). A move reads both names before it decides on
-          either, so it is the one exception: the name rules of its two ends come before a missing source.
+          operation's own checks (Exists, NotEmpty, for a move the mounts, the roots, a folder moved into itself, and
+          the existing destination, and for a tree deletion, at the block level, the scan for a link). A move reads
+          both names before it decides on either, so it is the one exception: the name rules of its two ends come
+          before a missing source.
         tags: [system, security]
         justification: |
           A refusal must not depend on which of several checks happens to run first, or an adopter that maps a fault
           to a message, a retry, or an audit entry sees a result that changes with the order of the code. The order
           follows the walk of the path from the root, so the first fault met is the one the path has and a later rule
-          is judged only for a path that is reachable; a gate that needs no file system comes before any walk. A
-          deny pattern is decided on the real path, so it is not a gate, but it is decided before a link is refused
-          and before the metadata of a name is read, so a denied name is Denied whatever else it is, for every
-          operation alike (decision C17; FileScope issue 58). The rule changes only which refusal is reported, never
+          is judged only for a path that is reachable; a gate that needs no file system comes before any walk. The
+          rule changes only which refusal is reported, never
           whether an operation is allowed (FileScope issue 55; the owner's decision of 2026-12-29, recorded in the
           design's Fault Precedence, G7). A move has two paths and applies the same order across both, with the one
           stated exception that its name rules come before a missing source, which the order of its oracle pins and
@@ -1267,7 +1122,6 @@ sections:
           - FileScope_Move_FaultOrder_GatesWalkNameRulesOwnChecks
           - FileScope_Delete_FaultOrder_GatesWalkOwnRefusalsThenNameRules
           - FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans
-          - FileScope_DenyPatterns_LinkWhoseOwnNameIsDenied_DeniedBeforeLinkRefusedForEveryOperation
 
       - id: FileScope-System-Durability
         title: >-
@@ -1752,8 +1606,7 @@ sections:
         justification: |
           A link in a folder that cannot be looked into would otherwise be met only part way through the removal, after
           entries had been deleted (decision C18, threat model R35). Reporting a link first makes the answer independent of
-          the order in which the file system lists entries. A tree that holds a denied entry is refused with the Denied
-          fault before the scan for a link (decision C17), so a link is never named in it.
+          the order in which the file system lists entries.
         children:
           - FileScope-Writing-TreeDeletionLinkScanFailClosed
         tests:
@@ -2073,8 +1926,7 @@ sections:
         title: >-
           For every scenario of the security matrix and every level, follow, within and block, the library shall give
           the recorded decision: an allowance with the recorded observable effect (read back from the tree), a refusal
-          with the recorded fault, or the recorded configuration error where the level takes no roots or deny
-          patterns.
+          with the recorded fault, or the recorded configuration error where the level takes no roots.
         tags: [system, security]
         justification: |
           The security model of the library is a table of scenarios by levels (docs/security_model/security-matrix.yaml)
@@ -2178,34 +2030,16 @@ sections:
 
       - id: FileScope-System-SecurityMatrixUnnormalizableNames
         title: >-
-          For every scenario of the security matrix about a name that has no Unicode normalization form (an unpaired
-          surrogate or U+FFFE), a scope with deny patterns shall refuse the name with Denied at within and block
-          (as a final name of a change, as a real entry, and as an entry that a move or a tree deletion meets), a
-          listing shall leave it out and report it, and a scope without deny patterns shall not refuse it for that
-          reason.
+          For the security matrix scenario of a real entry whose name has no Unicode normalization form (an unpaired
+          surrogate or U+FFFE), on a file system that can hold such a name (NTFS), the library shall allow a read of
+          the entry at every level, as it does for any other entry.
         tags: [system, security]
         justification: |
-          A name that cannot be normalized cannot be matched, and a name matched without its normalization could avoid
-          a pattern that matches its normalized spelling (issue 44, threat model R34 item 7). The rows of the matrix
-          state the fail-closed decision at each level and are executed against the library; the rows about real
-          entries need a volume that keeps an unpaired surrogate (NTFS) and are skipped explicitly elsewhere, while the
-          rows that inject the name into a listing or use it as a final name run on every platform.
+          A name that cannot be normalized matches no glob pattern, but it is no reason to refuse the entry itself
+          (issue 44). The row of the matrix states the decision at each level and is executed against the library; it
+          needs a volume that keeps an unpaired surrogate (NTFS) and is skipped explicitly elsewhere.
         tests:
-          - FileScope_SecurityMatrix_PortableCells_GiveTheRecordedDecision
           - "windows@FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision"
-
-      - id: FileScope-System-SecurityMatrixFatAlias
-        title: >-
-          For the security matrix scenario of the 8.3 alias of a denied name on a file system that is not local (a FAT
-          volume), accepted with reduced guarantees, a scope with deny patterns shall refuse the alias with ShortName
-          for a write, an exclusive creation, a deletion, and a move at within and block.
-        tags: [system, security]
-        justification: |
-          A FAT volume finds an entry by its generated alias and is never classified as local, so an alias-shaped name
-          there is treated like Windows and refused instead of matched (issue 38, threat model R34). The row runs with
-          an injected file-system type, because no real FAT volume is available to every build.
-        tests:
-          - FileScope_SecurityMatrix_EnvironmentCells_GiveTheRecordedDecision
 
       - id: FileScope-System-LevelsMonotonicStricterLevel
         title: >-
@@ -2262,9 +2096,8 @@ sections:
           for which a cell states a different outcome.
         tags: [system, security]
         justification: |
-          A cell may say a different outcome on a platform (macOS answers Denied where the other platforms answer
-          HardLinkRefused); the staircase must hold on that platform too, or a model that is sound on the machine of
-          the author would be unsound on another.
+          A cell may say a different outcome on a platform; the staircase must hold on that platform too, or a model
+          that is sound on the machine of the author would be unsound on another.
         tests:
           - FileScope_SecurityMatrixCheck_PlatformOutcomeBreaksTheStaircase_Fails
 

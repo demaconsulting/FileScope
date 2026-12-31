@@ -46,8 +46,7 @@ public partial class FileScopeTests
 
     /// <summary>
     ///     Validates the cells that need a volume which keeps a name with an unpaired surrogate (NTFS): a real entry whose
-    ///     name has no normalized form is refused where deny patterns are set and is no reason to refuse where none are.
-    ///     Skipped where the volume cannot hold such a name.
+    ///     name has no normalized form is no reason to refuse a read. Skipped where the volume cannot hold such a name.
     /// </summary>
     [Fact]
     public void FileScope_SecurityMatrix_LoneSurrogateNameCells_GiveTheRecordedDecision() =>

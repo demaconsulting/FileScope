@@ -147,17 +147,16 @@ sections:
                   The ParentWalker unit shall decide a reach in a fixed order (rule G7): the lexical decision, then the
                   gates before any folder is opened (a file root with the Denied fault and, when asked, a root that runs
                   with reduced guarantees with the NetworkRefused fault), then the walk, in which the first fault wins (a
-                  link whose own name a deny pattern matches is Denied before the level refuses the link, and a reduced
-                  folder met on the way, when asked, is refused as soon as it is reached), and only then the final-name
-                  rules (under Windows rules a trailing dot or space and a reserved device name, then a name that a deny
-                  pattern of the scope matches, then a link at the name), before the first folder is created; the rules
+                  reduced folder met on the way, when asked, is refused as soon as it is reached), and only then the
+                  final-name
+                  rules (the native name contract, under Windows rules a trailing dot or space and a reserved device name,
+                  then a link at the name), before the first folder is created; the rules
                   of the name's entry, from its metadata, are the caller's, after the reach.
                 justification: |
                   Decomposes FileScope-Writing-FaultPrecedence. The file-system class of a root is known before a path is
                   walked, so a caller that cannot report a reduction is refused at once, and the rules of a name are
                   judged only for a name that the walk reached, so a refused folder is never hidden by a name rule
-                  (FileScope issue 55); a denied name is decided before its link and before its metadata is read, so it is
-                  Denied whatever else it is (decision C14, rule G7).
+                  (FileScope issue 55; decision C14, rule G7).
                 tests:
                   - ParentWalker_Reach_GatesThenWalkThenFinalName_FirstFaultWins
                   - ParentWalker_Reach_FileRoot_Denied
@@ -184,43 +183,3 @@ sections:
                   - ParentWalker_ReachWriteTarget_DanglingLink_FoldersNeverCreatedFromLinkText
                   - ParentWalker_ReachWriteTarget_TargetFolderReduced_MarkedOrRefusedUnreported
                   - ParentWalker_ReachWriteTarget_ParentLinkIntoOtherRoot_FinalLinkResolvedInReachedFolder
-
-              - id: FileScope-Writing-ParentWalker-DenyName
-                title: >-
-                  In the contained modes the ParentWalker unit shall refuse with the Denied fault a reach whose folder
-                  is denied (as a fault of the walk) or whose final name, joined to the real path of the held folder, a
-                  deny pattern of the scope matches, whether or not the name exists, deciding the name after the Windows
-                  name rules and before any change or any read of the name, and shall close every handle it opened.
-                justification: |
-                  Decomposes FileScope-Writing-DenyPatterns and FileScope-Writing-FaultPrecedence (FileScope issue 58,
-                  decision C17). The final name is the one entry the walk did not open, so it is decided from the real path
-                  of the folder that holds it; deciding it before the name is looked at makes a denied name Denied for a name
-                  that is there and for one that is not, so the refusal cannot be used to probe.
-                tests:
-                  - ParentWalker_Reach_DeniedFinalName_RefusedBeforeAnyChange
-                  - ParentWalker_Reach_DeniedAncestorFolder_WalkFault
-
-              - id: FileScope-Writing-ParentWalker-DenyChain
-                title: >-
-                  In the contained modes the ParentWalker unit shall decide, once and before it creates the first
-                  folder, the whole chain of folders still to be created together with the final name, and refuse the
-                  reach with the Denied fault when a deny pattern of the scope matches any of them, creating no folder.
-                justification: |
-                  Decomposes FileScope-Writing-DenyPatterns (FileScope issue 58, decision C17). A chain that ends in a
-                  denied folder must leave nothing behind, not a half-created path, so the decision covers the whole chain
-                  at the one place before the first creation.
-                tests:
-                  - ParentWalker_CreateMissing_DeniedChain_NoFolderCreated
-
-              - id: FileScope-Writing-ParentWalker-DenyTarget
-                title: >-
-                  In the within mode the ParentWalker unit shall decide the target of a link that a write replaces by the
-                  real path of the target's folder and the target's name, and refuse with the Denied fault a target that a
-                  deny pattern of the scope matches, before any change, so that a link whose own name is allowed cannot
-                  make a denied name a write target.
-                justification: |
-                  Decomposes FileScope-Writing-DenyPatterns (FileScope issue 58, decision C17). The target name comes from
-                  link text and is the entry the write would replace, so it is decided like a written name, on the real
-                  path of the folder the walk reached for it.
-                tests:
-                  - ParentWalker_ReachWriteTarget_DeniedTarget_RefusedViaLink

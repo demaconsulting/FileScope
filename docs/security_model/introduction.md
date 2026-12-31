@@ -28,8 +28,8 @@ would decide this again, and the answers would differ.
 
 This document covers:
 
-- The concepts of a scope: roots (folder, file, and nested), host paths and content paths, read-only scopes, and deny
-  patterns (section 2)
+- The concepts of a scope: roots (folder, file, and nested), host paths and content paths, and read-only scopes
+  (section 2)
 - The three levels, `Follow`, `Within`, and `Block`, and what each does with links, hard links, mounts, and file systems
   that are not local (section 3)
 - The staircase heatmap, how to read it, and why its shape matters (section 4 and the appendix)
@@ -44,6 +44,13 @@ the API and usage examples, which are in the FileScope User Guide. A reader who 
 here finds it in the threat model chapter of the design document, whose risk numbers (such as R23) this document cites.
 The model is the behavior the library has when it ships; a statement here that the code does not meet is a defect in one
 of the two, and the tests described in section 8 are how such a defect is found.
+
+## What FileScope Does Not Do
+
+Deny patterns are not a FileScope feature. FileScope does one thing, safe file access (roots, links, hard links, names,
+races). Name-level policy such as excluding `.git` belongs to the consumer, for example AgentKit. A scope grants
+everything below its roots, so a host that must keep a file or a folder from a tool either keeps it outside every root
+or decides on its names itself.
 
 ## References
 

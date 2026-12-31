@@ -79,7 +79,6 @@ public sealed record ScopeOptions
     public required string BaseDirectory { get; init; }
     public LinkMode LinkMode { get; init; } = LinkMode.Follow;
     public IReadOnlyList<string> Roots { get; init; } = [];       // folders or single files; copied when set; compared by value
-    public IReadOnlyList<string> DenyPatterns { get; init; } = [];  // 0.4.0 (issue 58, decision C17): paths below a root never reached; copied when set; refused at Follow
     public bool ReadOnly { get; init; }
     public bool AllowHardLinks { get; init; }
     public bool AcceptReducedGuarantees { get; init; }
@@ -161,7 +160,6 @@ public sealed class ScopedListing : IReadOnlyList<ScopedEntry>
     public string RequestedPath { get; }
     public string FinalPath { get; }
     public bool ReducedGuarantees { get; }
-    public IReadOnlyList<PathDiagnostic> Diagnostics { get; }   // 0.4.0: one Refused/Denied diagnostic per entry the deny patterns left out
 }
 
 public sealed record ScopedEntry(string FullPath, string Name, EntryKind Kind);
@@ -203,8 +201,7 @@ deletion of an empty folder and the deletion of a file bound to the caller's ins
 `DeleteStaleTemporaries` (0.2.0) state the temporary-name contract and clean up after killed writes; `CreateFolder` and
 `TryCreateFolder` (0.4.0, decision C15) create a folder and its missing parents, `Move` and `TryMove` (0.4.0, decision
 C15) move or rename a file, a folder, or a link as a name, and `Delete` decides the entry at the name first (0.4.0,
-decision C14, G1 and G2); `ScopeOptions.DenyPatterns` and `ScopedListing.Diagnostics` (0.4.0, issue 58, decision C17)
-add the deny patterns of a scope and the report of the entries a listing left out; and `ReplaceInPlace` arrives with a
+decision C14, G1 and G2); and `ReplaceInPlace` arrives with a
 later step. `FileAccessCommandLine` (0.4.0) deviates from the sketch in these points: `IsOption` is static; `Consume`
 and `MissingValue` are added for tools that parse an argument list or find a missing value themselves; `Accept` takes
 the `source` that its messages name (an environment variable, for example);
@@ -530,7 +527,7 @@ subsystem designs; `sysml2tools query dependencies --element FileScope::FileScop
 The security model of the library is data: the matrix `docs/security_model/security-matrix.yaml` lists scenarios (an
 operation on an entry, or the creation of a scope) as rows and the three levels (Follow, Within, Block) as columns.
 Every cell states what the library does: an allowance with its observable effect, a refusal with its fault, a
-configuration error (a level that takes no roots or deny patterns), or not applicable (Follow has no roots). Rows belong
+configuration error (a level that takes no roots), or not applicable (Follow has no roots). Rows belong
 to a tier, which the owner defined by what the entry is and not by which rule refuses it (0 ordinary, 1 links that stay
 inside, 2 links that escape, 3 hard links, 4 environment, 5 structure and state, 6 opted in) and to an operation band
 for the lookup picture. Spelling rows (case, dot segments, doubled separators, the absolute path, the extended-length
@@ -587,7 +584,7 @@ explains the model to callers, tool authors, and reviewers: the concepts, the th
 heatmap and why monotonicity matters, the principles, the pitfalls, the operating-system gotchas, how the model is kept
 true, the prior art, and the command-line contract. It contains no scenario of its own: its two pictures are the
 generated heatmaps, so the document cannot disagree with the data. The documentation build runs
-`generate --split 30` of the tool into `docs/security_model/generated/` (five parts of the staircase and four of the
+`generate --split 30` of the tool into `docs/security_model/generated/` (four parts of the staircase and three of the
 lookup, split at a tier boundary or an operation band so that each fits a page), compiles the project with `--strict`,
 and FileAssert validates
 the PDF (`PrintMark_SecurityModelPdf`). The matrix, the tool, and the document are one review set.
@@ -609,9 +606,6 @@ and the following segregation controls the security risks identified in the *Thr
   or is refused when its form cannot carry the report in a scope that reports race safety.
 - **Decide on handles** - in the contained modes no decision is made from path text alone after the lexical
   pre-check; the final decision uses the facts of the open handle.
-- **Narrowing only** - the deny patterns of a scope (decision C17) can only refuse. They are decided on the real path
-  read from a handle, or on the exact name an operation will use below a held folder, never on the spelling the caller
-  wrote, and at every operation alike, both ends of a move included.
 - **Classify references before any access** - reference text that is never a local file (remote, network, device,
   stream, blank, or with a control character) is refused by one classifier in the Resources subsystem before any
   lookup, and a reference is then opened through `Scope.TryOpenRead`, so it gets the decisions of an ordinary read; a
@@ -624,12 +618,11 @@ and the following segregation controls the security risks identified in the *Thr
 
 1. **Input**: the path as the caller wrote it.
 2. **Lexical check**: Paths classifies and normalizes it; forms refused in the mode end here with a fault.
-3. **Pre-check**: `AccessEvaluator` checks the written path against the roots (the deny patterns are not decided here:
-   a lexical check cannot see the real path they are matched against).
+3. **Pre-check**: `AccessEvaluator` checks the written path against the roots.
 4. **Open**: `PathWalker` walks from the held root handle, using a kernel fast path where available, and opens the
    final name without following it (in within mode a link target is re-walked from a held handle).
 5. **Decision**: `AccessEvaluator` checks the handle's file-system locality (and that of every folder walked), real
-   path, the scope's deny patterns on that real path (decision C17), kind, and link count.
+   path, kind, and link count.
 6. **Output**: a `ScopedFile` wrapping the handle and marked `ReducedGuarantees` when the walk relied on a reduced
    guarantee, or a refusal after the handle is closed.
 
@@ -690,8 +683,7 @@ scope):
 **Exclusive creation and deletion** (`Scope.CreateNew`, `Scope.Delete`) reach the folder the same way and then create
 the final name exclusively (an existing entry, including a link, is `Exists`) or remove it relative to the folder
 handle after reading the name's metadata without following it: a link is removed itself, never its target, at `Within`
-and `Follow` and refused with `LinkRefused` at `Block` (`Denied` when the link's own name is denied, decided first, G7),
-and a hard-linked name is refused with `HardLinkRefused` in the
+and `Follow` and refused with `LinkRefused` at `Block`, and a hard-linked name is refused with `HardLinkRefused` in the
 contained modes unless `AllowHardLinks` (decision C14, G1 and G2). A durable creation flushes the folder after it
 (Linux and macOS), so the new name survives a power loss; its content is the caller's to flush.
 
@@ -728,22 +720,14 @@ move reads both names before it decides on either, so step 3 comes before a miss
    link name (a link to a folder included), which is then replaced as a name in one step; a folder never replaces an
    entry and nothing replaces a folder, a special file at the destination is `Exists`, and so is a destination that is
    the source (the same entry, so a case-only rename is refused and a two-step rename works).
-5. **Deny patterns**: with the scope's deny patterns (decision C17), `AccessEvaluator.CheckMoveEnds` is called with both
-   ends after these checks and before anything is created or renamed: the real path of each held folder is read again,
-   a denied source or a denied destination (as it will be after the move, the folders still to be created included) is
-   `Denied`, and for a folder its subtree is scanned, bounded and failing closed, for entries that are denied where they
-   are now or where they will be (a root-anchored pattern stops matching when an ancestor moves and starts matching
-   when something moves under it). Each name was already decided in steps 2 and 3 (a denied folder on the way is the
-   walk's fault, and a denied final name or a chain of folders to create is decided before any folder is created). A
-   scope without deny patterns allows every pair.
-6. **Rename**: the missing destination folders are created, then one operation relative to the held folders of both
+5. **Rename**: the missing destination folders are created, then one operation relative to the held folders of both
    ends renames the name: an exclusive rename for a free destination (a name created in between is `Exists`, never
    overwritten; a folder is always exclusive) and a replacing rename only for `overwrite` over an existing file or link
    name. A durable scope then flushes both folders (once when they are the same folder), and on Linux and macOS the
    destination is confirmed to hold the decided entry, or the move is `Changed` (the rename is by name, threat model
    R32). On Windows the source is opened relative to its folder without following and compared with the decided entry
    before the rename, which is done on that handle.
-7. **Output**: the name is at the destination; a refusal is a `PathDecision` with the faults above (no new fault), and
+6. **Output**: the name is at the destination; a refusal is a `PathDecision` with the faults above (no new fault), and
    an operating-system error keeps its .NET exception type (`UnauthorizedAccessException`, naming the source, for a
    folder with a file open inside it or a read-only destination that the system refuses to replace; `IOException`, for a
    sharing violation or a file system without an exclusive rename). A rename that the system reports as across devices
@@ -837,7 +821,7 @@ guarantee). The test project targets the same four frameworks.
 - **Input faults** (an invalid form, an escape, an invalid name, a remote reference) throw `PathException`, which
   derives from `ArgumentException`.
 - **Access refusals** (outside the roots, a refused link, a hard link, a write to a read-only scope, a resource over a
-  size or count limit; a path that a deny pattern matches)
+  size or count limit)
   throw `PathAccessException`, which derives from `UnauthorizedAccessException`.
 - **Operating-system errors** that are not decisions (a missing file, a sharing violation, a full disk) keep their
   .NET exception type (`FileNotFoundException`, `IOException`), with the path as the caller wrote it in the message.

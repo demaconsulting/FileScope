@@ -61,7 +61,7 @@ public enum PathFault
     /// </summary>
     NetworkRefused,
 
-    /// <summary>An access that the scope's access rules deny: a write in a read-only scope, a change through a file root, or a path that a deny pattern matches.</summary>
+    /// <summary>An access that the scope's access rules deny: a write in a read-only scope, or a change through a file root.</summary>
     Denied,
 
     /// <summary>An entry that is not a regular file where a regular file is required.</summary>

@@ -58,8 +58,8 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    `TryKernelResolve`: `Opened` is
    decided like a walked handle, `Refused` becomes `LinkRefused`, and `Defer` falls through. The fast path reports
    only that some component is a link, so `RefusedByKernel` walks the path again component by component (refusals are
-   rare) and returns that walk's refusal (`LinkRefused` when it names a link, or `Denied` for a link whose own name is
-   denied, step 4) when it names a link; otherwise (the link was removed or replaced in
+   rare) and returns that walk's refusal (`LinkRefused` when it names a link) when it names a link; otherwise (the link
+   was removed or replaced in
    between, or it lies above the written text, or the walk fails with an `UnauthorizedAccessException` or `IOException`
    because the tree changed) it closes any handle the walk opened and returns `LinkRefused` without a link path, the
    message of 0.1.0, so naming the link never turns the refusal into an exception. The fast path can never
@@ -96,16 +96,11 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
    after the link, so `PathSyntax.PrefixThroughSegment(input, queue.Count + inputTrailing)` is the caller's text through
    it (null for a link above the written text, for a link before the last `writtenTail` segments, and for every link
    after a splice, whose name the caller never wrote). Ask `CheckLink(input, linkPath)` (block refuses with
-   `LinkRefused` naming it). **This is the single place where a link is refused at `Block`, and the deny patterns are
-   decided here first** (decision C14, rule G7, the design's *Introduction*, *Fault Precedence*, step 2): when
-   `CheckLink` refuses, `AccessEvaluator.CheckDeniedName(folder, [name], input)` decides the held folder's real path
-   plus the link's own name, and a denied name is returned as `Denied` and never `LinkRefused`, whatever the operation
-   (a read, a listing, a link on the way, any change). A link whose own name is allowed and whose target is denied is
-   still `LinkRefused` at `Block`; at `Within` the link is not refused here, it is followed, and the real path of what
-   it opens is decided by `CheckOpened` (`Denied` for a denied target), so a read never matches the link's own name at
-   `Within`; a change matches the written final name first, in the reach. The check runs only when a link is about to be
-   refused and only when the scope has deny patterns. Then read the target with `ReadLink`, and splice it into the
-   remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then refused
+   `LinkRefused` naming it). **This is the single place where a link is refused at `Block`** (decision C14, rule G7, the
+   design's *Introduction*, *Fault Precedence*, step 2). At `Within` the link is not refused here, it is followed, and
+   the real path of what it opens is decided by `CheckOpened`. Then read the target with `ReadLink`, and splice it into
+   the remaining names. A `null` target (the name stopped being a link) is classified again, at most 8 times, then
+   refused
    with `Changed`. The 41st link is refused with `LinkRefused`, a hint to remove the loop, and the link path of the
    first link met, which is always a written component.
 5. Splicing: a relative target continues from the link's folder; an absolute target is walked by names from its
@@ -147,10 +142,7 @@ reached through a link on its path, see *RootSet*; a link before them is not nam
      `Changed`. Other decisions do not compare the two, because macOS reports whichever name of a hard-linked file its
      name cache last saw, which can move between readings.
    - `CheckOpened` decides on the last facts, the last real path, the root the walk ended under, and the requested
-     segments. This is the one place where the scope's deny patterns are decided for an opened entry (decision C17):
-     the entry's real path, as the handle reports it, is matched below the deepest root, so every operation that ends a
-     walk (reads, metadata, listings, a glob's folders and files, the folder of every change, `DeleteIf`'s file, the
-     cleanup's candidates) is decided the same way, and a link is decided on its target's real path.
+     segments.
 
    A refused handle is closed before the refusal is returned. The follow mode reads the facts and the real path once.
    The folder settling closes the Linux window in which a removal of the opened name has dropped the link count but
@@ -184,7 +176,7 @@ the refusal comes with no handle.
    the walk is still directly below the root, a reopened root handle, and the name is the final name. The kernel fast
    path is never used.
 3. A link goes through the common link block (step 4 and 5 of `Resolve`: `CheckLink`, which refuses at Block with
-   `LinkRefused` naming the link, or with `Denied` when the link's own name is denied, which is checked first;
+   `LinkRefused` naming the link;
    `ReadLink`, the 40-link budget with the loop refusal, and the splice into the
    remaining names). The loop continues on the new final name, so a chain of links is resolved by the same loop, `..`
    pops the held stack, and an absolute target restarts from the root it lands under by identity. A walk that ends with
@@ -212,7 +204,7 @@ spelling against `requested`), marked reduced when the root is not local or the 
 fallback. A link is reported as `ChildStatus.Link` with a `LinkRefused` result whose `LinkPath` is `input` (the named
 entry is the link) and is never opened; a missing name or a
 non-folder opened as a folder is `NotFound`; an operating-system denial throws `UnauthorizedAccessException`. The
-spelling is classified by `CheckOpened` (step 8 of `CheckOpened`) as for a path walk, with `requestedFromListing`
+spelling is classified by `CheckOpened` (step 7 of `CheckOpened`) as for a path walk, with `requestedFromListing`
 passed through. By default it is true: the requested names are a base the path walk already checked plus names from
 the held folder's own listing, so in the block mode a real path that no longer spells them is always `Changed` (the
 entry or a folder above it was renamed or exchanged after it was listed or opened), never `ShortName`. A caller that
@@ -232,7 +224,10 @@ and `..` handling and before it opens or looks up the name (so the final name of
 checked before it is looked at too), `OpenChild` checks its name once before it opens anything, and the settled-name
 confirmation checks each component of the real path. A refusal of `OpenChild` is returned as a decided result with the
 status `Opened` and no handle, the shape of every other refusal of a decided entry, so a caller never reads it as a name
-that vanished. The kernel fast path is not special-cased: a path with an invalid component is deferred by the primitives
+that vanished. The refusal is the plain contract fault in every mode (`InvalidName`, or `TooLong`), so a name that has
+no normalized form (on Linux and macOS an unpaired surrogate, which is how bytes that are not valid UTF-8 are listed) is
+`InvalidName`, and on Windows an unpaired surrogate is a legal NTFS name that passes. The kernel fast path is not
+special-cased: a path with an invalid component is deferred by the primitives
 and the component walk then refuses it.
 
 #### Error Handling

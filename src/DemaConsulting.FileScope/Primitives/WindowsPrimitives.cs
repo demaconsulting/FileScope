@@ -1325,7 +1325,7 @@ internal sealed partial class WindowsPrimitives : IFileSystemPrimitives
     /// <remarks>
     ///     NTFS stores any sequence of UTF-16 code units, including an unpaired surrogate. <see cref="Encoding.Unicode"/>
     ///     would replace one with U+FFFD, which lists an entry under a name it does not have (the name cannot be opened,
-    ///     and a deny pattern would be matched against the substitute), so the code units are copied as they are and a
+    ///     and a glob would be matched against the substitute), so the code units are copied as they are and a
     ///     consumer that must match the name refuses one that has no normalized form (issue 44).
     /// </remarks>
     /// <param name="buffer">The buffer.</param>

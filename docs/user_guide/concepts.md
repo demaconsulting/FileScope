@@ -14,14 +14,12 @@ FileScope runs through a scope. A scope has four parts:
 | Base folder | The folder that relative paths are resolved against. It is always explicit. |
 | Roots | The folders or single files that the program may use. Roots are enforced only in the contained link modes. |
 | Link mode | How symbolic links and junctions are treated: `follow`, `within`, or `block`. |
-| Access rules | Whether writing is allowed (`ReadOnly`) and the deny patterns (see *Deny Patterns*). |
+| Access rules | Whether writing is allowed (`ReadOnly`). |
 
 A scope captures its roots as real paths (with every link resolved) when it is created, so a later change to a link
 above a root cannot move the root. A root that does not exist is an error when the scope is created, not later.
-Deny patterns (`ScopeOptions.DenyPatterns`) can exclude parts of a root, such as `.git` or a secrets folder, in the
-contained modes; without them every entry under a root is reachable through the scope, so grant roots that leave
-sensitive folders out and keep secrets outside every root where a pattern cannot be relied on (threat model, residual
-risks R21 and R34).
+A scope does one thing, safe file access: every entry under a root is reachable through it, so grant roots that leave
+sensitive folders out, and keep name-level policy, such as excluding `.git`, in the consumer.
 
 A trusted scope (`follow`) holds no handles, so disposing it is optional; a contained scope holds its roots open and
 must be disposed. `Scope.Trusted()` takes the working directory as its base once, when it is created, and
@@ -378,23 +376,20 @@ differs; whether the operation is allowed never depends on the order; the full l
    trailing dot or space, a network form, and `OutsideRoots` for a path outside every root, even in a read-only scope),
    then, for a change, a read-only scope or a file root (`Denied`), then a root that is not on a known local file system
    when the call cannot report it (`NetworkRefused`; use the `Try` form).
-2. **The walk** from the root, folder by folder: the first fault met is reported. At each name **a link whose own name a
-   deny pattern refuses is `Denied`**, before the level refuses the link (at `within` the link is followed and the real
-   path of what it opens is decided instead); then a link the level refuses (`LinkRefused`, `OutsideRoots`),
-   `MountCrossing`, a missing folder. On each opened entry: its kind, locality, a removed name, the real path under a
-   root, then the deny patterns on the real path (`Denied`), then the hard-link refusal of an entry that is read, then
-   the spelling of the real path at `block` (see *Deny Patterns*).
-3. **The final name of a change**, which is not opened: the Windows name rules (`InvalidName`, `ReservedName`), then the
-   deny patterns on the name (`Denied`, whether or not it exists), then a link at the name (`LinkRefused` at `block`; at
-   `within` the target is walked and decided the same way).
+2. **The walk** from the root, folder by folder: the first fault met is reported: a link the level refuses
+   (`LinkRefused`, `OutsideRoots`; at `within` the link is followed and the real path of what it opens is decided
+   instead), `MountCrossing`, a missing folder. On each opened entry: its kind, locality, a removed name, the real path
+   under a root, then the hard-link refusal of an entry that is read, then the spelling of the real path at `block`.
+3. **The final name of a change**, which is not opened: the Windows name rules (`InvalidName`, `ReservedName`), then a
+   link at the name (`LinkRefused` at `block`; at `within` the target is walked and decided the same way).
 4. **The rules of the name's entry**, from its metadata: a missing name (`NotFound`) and a kind that does not fit
    (`NotRegularFile`), then a link that the operation acts on as a name (`Delete`, `DeleteIf`, `Move`, and the top name
    of `DeleteTree`: `LinkRefused` at `block`), then a hard-linked file (`HardLinkRefused` unless `AllowHardLinks`), then
    the roots by identity (the file of a file root is `Denied`; a root or a folder that holds one is `NotRegularFile`).
 5. **The operation's own checks**: `Exists` for `CreateNew`, for `CreateFolder` over a file, and for `Move` onto an
    existing destination (for a move, in this order: `MountCrossing`, the roots, a folder moved into itself, the
-   existing destination, then the deny patterns of both ends); `NotEmpty`; and for `DeleteTree`, after the roots, the
-   scan for a denied entry (`Denied`) and then, at `block`, the scan for a link (`LinkRefused`).
+   existing destination); `NotEmpty`; and for `DeleteTree`, after the roots, at `block` the scan for a link
+   (`LinkRefused`).
 
 One exception, stated and kept: **`Move` reads both names before it decides on either**, so the name rules of both ends
 (the source's, then an existing destination's) come before a missing source: a move whose source is missing and whose
@@ -402,9 +397,7 @@ existing destination is hard-linked is `HardLinkRefused`, not `NotFound`. Every 
 first.
 
 So a read-only scope with a link at the name is `Denied`; a link on the way and a hard-linked name beyond it is the
-link's fault; **a denied name that is also a link at `block` is `Denied`**, for a read, a listing, a write, a creation,
-every deletion, `DeleteTree`, and a move alike; a denied name that is also hard-linked is `Denied`; `Delete` of a denied
-missing name is `Denied`; a link at the name whose target is hard-linked is `LinkRefused` at `block` and
+link's fault; a link at the name whose target is hard-linked is `LinkRefused` at `block` and
 `HardLinkRefused` at `within`; a move whose source is hard-linked and whose destination exists is `HardLinkRefused`, not
 `Exists`; and `CreateNew` over an existing entry in a folder the level refuses reports the folder, not `Exists`.
 
@@ -457,118 +450,6 @@ the hard-link rule (G3), and the existing hard-linked destination is refused als
 folder never replaces an existing entry and nothing replaces a folder.** A root and a folder that holds a root are
 refused by file identity, never by path text, and a move between mounted file systems is `MountCrossing` and never
 copies.
-
-## Deny Patterns
-
-`ScopeOptions.DenyPatterns` withholds parts of a root from a contained scope: paths that the scope never reads, lists,
-queries, writes, creates, deletes, or moves, however they are reached (a typical list is `**/.git` and
-`docs/secrets/**`). A deny pattern is a **narrowing rule**: it can only refuse, never allow, and a scope without
-patterns behaves exactly as before. At the follow level there is no boundary to enforce them on, so a scope that has
-patterns at `LinkMode.Follow` is refused when it is created, with `InvalidOption`, before any root is opened.
-
-**Syntax.** A pattern is a FileScope glob (see *Glob Patterns*), written relative to a root with `/` as the separator,
-with `*`, `**`, `?`, `[...]`, and `{a,b}` alternatives (the braces are on). There is no `!`: a pattern cannot allow
-anything. An empty or malformed pattern, a rooted or drive pattern, a pattern with a leading `..`, and a pattern that
-names no entry (such as `.`), and a pattern with an unpaired surrogate or U+FFFE (no name can be matched against it) are
-refused with `InvalidPattern` when the scope is created, because none could match
-below a root and would silently deny nothing; a null element is an `ArgumentNullException`. A **name** that has no
-normalization form (the same code points, which NTFS can store) is refused with `Denied` where it is met, because it
-cannot be proved free of a pattern; a listing reports it in `Diagnostics`.
-
-**Anchor.** Each pattern is matched against the path of the entry **below the deepest root that grants the access**, so
-`docs/secrets/**` with the root `C:\work` is `C:\work\docs\secrets`, and `**/.git` is a `.git` entry at any depth. With
-nested roots (`docs` and `docs/shared`), an entry under the inner root is matched below the inner root, and a pattern
-for it is written for that root (see the example below). The **root itself is never denied**: only names below a root
-can be.
-
-**Prefix rule.** An entry is denied when its own path or the path of **any folder above it** below the root matches. A
-pattern that matches a folder therefore withholds everything in it, including names that do not exist yet: `secrets`
-denies `secrets/new.txt`, and `**/.git` denies `src/.git/config`.
-
-**Case.** Matching ignores case on every platform, whatever the file system, and compares Unicode in normalization
-form C. Over-blocking is safe and under-blocking is not, so `**/.GIT` also denies `.git`, and a pattern for
-`docs/secrets` also denies `Docs/Secrets` on a file system that tells the two apart.
-
-**What is matched.** The patterns are matched against the **real path of the opened entry**, read from the open handle
-(for a link, the target that was reached), never against the spelling the caller wrote. A decision made on a spelling
-could be avoided by another spelling: a case variant, a short (8.3) name, a trailing dot or space, an alternate data
-stream, an `\\?\` prefix, a `..`, or a link. The real path has none of these; see *Platform Notes*, *Deny patterns and
-alternate spellings*. Where a spelling cannot be resolved to the stored name, FileScope refuses it instead of
-guessing: a name shaped like a short (8.3) alias is refused with `ShortName` where an alias could reach a denied name.
-A name for an operation that does not open it (the final name of a write, a creation, or a deletion) is matched below
-the real path of the folder that was opened, as the name the operation will use.
-
-**The fault.** A refusal is `Denied`, the fault of a write in a read-only scope, which says "not allowed here". No fault
-and no flag is new. A denied name is `Denied` whether or not it exists: a write, a creation, a deletion, or a move at a
-denied name never says `NotFound` or `Exists`, so these operations tell nothing about what is there. A *read* of a name
-that does not exist is still `NotFound`, because nothing was opened to be judged, and the folders on the way of a
-missing path (`secrets/missing/x`) are reported as missing before the denied name is reached. **A refusal confirms that
-the path is denied**, and so tells a caller that something is withheld there; a host that must not disclose even that
-keeps the secret outside every root (threat model, residual risk R34).
-
-**Fault order.** Deny is not one of the gates, because it needs the real path. A read-only scope is `Denied` first (the
-same fault). On the walk, a link whose own name a pattern matches is `Denied` before the level refuses the link (at
-`block`; at `within` the link is followed and the real path of what it opens is decided), and a path that a pattern
-matches is `Denied` at the end of the walk, after the checks that a real path needs (`OutsideRoots`, `Changed`) and
-before the hard-link refusal, so a denied hard-linked file is `Denied` and not `HardLinkRefused`. A link whose own name
-is allowed and whose target is denied is `LinkRefused` at `block` and `Denied` at `within`. At the final name of a
-change the pattern is decided after `InvalidName` and `ReservedName` and before anything is created, removed, or read at
-the name (see *Which Refusal You Get*). `Scope.Check` stays **lexical**, as it is for the other rules: it decides
-nothing about deny patterns, because it uses no file system, so an allowed `Check` is not a promise.
-
-**Listings and globs report what they leave out.** `Scope.List` leaves a denied entry out of `ScopedListing.Entries` and
-reports it in `ScopedListing.Diagnostics`: one `Refused` diagnostic with the fault `Denied` for each, sorted by name, so
-a short listing is never mistaken for the whole folder. A denied folder is refused as a whole, and so is a folder whose
-real path is not known (fail closed). `Scope.Glob` reports a denied folder or file as a `Refused` diagnostic with
-`Denied` and never lists a denied folder. **A diagnostic names the denied entry**: a host that must not disclose the
-names of withheld entries (for example to a language model) must not forward the diagnostics.
-
-**Links.** A link is decided on the target it reaches. At `within`, a link whose target lies in a denied folder is
-refused with `Denied` when it is read or written through, and a link whose own name is denied is refused by the name
-rule, so a write through a link to a denied target changes nothing. At `block` a link is refused with `LinkRefused`
-before anything is read, so the denied content is never opened.
-
-**Moves and tree deletion.** `Move` checks both ends, as they will be after the move: the source (a denied entry is not
-moved out, because moving is how a denied thing would be un-denied) and the destination, including folders that are
-still to be created, so moving into a denied area is refused before any folder is created. A **folder** moved to another
-place changes the anchor of everything inside it: with `docs/secrets/**`, moving `docs` to `pub` stops the pattern
-matching `secrets`, and moving `tmp/docs` to `docs` starts it. A folder source is therefore scanned before and after
-the move, and the move is refused when any entry in it is, or becomes, denied; a subtree that no pattern could match
-below is not scanned. The scan is bounded (2000 levels and 1,000,000 entries): a folder that exceeds a bound, is on
-another mounted file system, or cannot be read is refused with `Denied` (fail closed). `DeleteTree` scans the same way
-after the roots are checked and before the first removal, so a tree that holds a denied entry is refused up front and
-**nothing is deleted**, and it matches each entry again while it removes, so a denied entry that appeared after the scan
-is never removed. A race can still leave a partial deletion.
-
-**Nested roots.** Nested roots are opened without deny patterns of their own, and roots are never denied. An entry is
-matched below the **deepest** root that holds it, so the same pattern text means a different folder for each root. With
-the roots `docs` and `docs/shared`, the pattern `secrets/**` denies both `docs/secrets` (below the root `docs`) and
-`docs/shared/secrets` (below the root `docs/shared`). The pattern `docs/secrets/**` denies only `docs/secrets`: for
-`docs/shared/secrets` the path below its root is `secrets`, which it does not match; and `shared/secrets/**` denies
-nothing, for the same reason, because no entry has the path `shared/secrets` below the root that holds it. Write the
-patterns of a scope with nested roots for the deepest root, or use a form such as `**/secrets/**` that does not depend
-on the anchor.
-
-**Replacing an interim filter.** A host that used the interim filter of AgentKit moves to `DenyPatterns` with three
-differences: AgentKit matches a single name at any depth and also checks the root's own name; FileScope matches
-root-anchored relative paths and never judges the root itself; and AgentKit reads braces literally, where FileScope
-expands them as alternatives:
-
-| AgentKit | FileScope | Note |
-| --- | --- | --- |
-| `.git` (a single name) | `**/.git` | AgentKit matches a name at any depth; FileScope needs `**/` in front |
-| `secrets` (a single name) | `**/secrets` | The same, for a folder (the prefix rule denies everything in it) |
-| the root's own name | not judged | A root is never denied |
-| `{a,b}` (read literally) | `{a,b}` (two alternatives) | Braces differ: check any pattern that has a brace |
-
-**What deny patterns do not do.** They match names, not content. The same content under another name stays reachable
-where the scope allows it: a hard link to a denied file has a name that is not denied (it is refused by default, and
-opens only under `AllowHardLinks`, and then the denied content is readable through it), and a different nested root
-anchors the same folder differently. A name on a file system that stores names in a way FileScope cannot see through
-(a Unicode folding wider than ordinal ignoring case, or an alias that does not have the short-name shape) can escape the
-match on a volume that is not a known local file system. A folder renamed after the check, or an entry added after a
-move was scanned, is a race that remains (threat model R34 and R23). Windows and Linux were measured, macOS was not.
-Keep what must never be read outside every root.
 
 ## Existence Checks
 
@@ -746,7 +627,11 @@ The following rules apply to every glob:
 - **Counts** - every pattern reports how many files it matched, and a literal path that does not exist is reported.
 - **Diagnostics** - a glob never fails for one entry and never returns silently fewer files: patterns without matches,
   missing literal paths, unreadable folders, links not entered, folders already visited or beyond the depth limit, and
-  entries the scope refused are reported, each with one ready-to-print message.
+  entries the scope refused are reported, each with one ready-to-print message. The one silent case is a listed entry
+  whose name has no Unicode normalization form (an unpaired surrogate or U+FFFE): it matches nothing and is skipped.
+- **Invalid pattern text** - an empty pattern, `**` that is not a whole segment, an unterminated or reversed character
+  class, and a pattern that holds an unpaired surrogate or U+FFFE are refused with `InvalidPattern`, never with the
+  runtime's `ArgumentException`.
 
 The same matcher also works on a list of relative paths in memory, for example the entries of a zip file or the paths
 in a static-analysis report.
@@ -793,7 +678,7 @@ Every refusal carries a stable *fault* code and the path *as the caller wrote it
 | `HardLinkRefused` | A file with more than one hard link in a contained mode |
 | `OutsideRoots` | A path, or the file actually opened, outside every root |
 | `NetworkRefused` | A network share or a file system not known to be local, in a contained mode |
-| `Denied` | A write where writing is not allowed, a change through a file root, or a path a deny pattern matches |
+| `Denied` | A write where writing is not allowed, a change through a file root, or the file of a file root |
 | `NotRegularFile` | A device, pipe, or socket where a regular file is expected |
 | `NotFound`, `NoMatch`, `Ambiguous` | A missing file, an empty literal pattern, or an ambiguous spelling |
 | `Exists` | A file that must be new already exists (including as a link) |

@@ -55,11 +55,6 @@ scope's link mode:
   block: `Refused` with `MountCrossing`, with or without the opt-in, and a refused folder is never listed; a mounted
   folder that is itself a root is entered (threat model R3).
 - **Same folder reached twice (cycle or alias)** - `CycleSkipped` (in the block mode links are never entered).
-- **Entry denied by a deny pattern (decision C17)** - a base, a folder, or a selected file whose real path a deny
-  pattern matches is `Refused` with `Denied`, and a refused folder is never listed. The decision is the one every walk
-  end gets from `AccessEvaluator.CheckOpened`, so the walker has no deny logic of its own; a denied entry is reported,
-  never silently omitted, and a follow scope has no deny patterns. A link whose target is denied is refused the same
-  way, as the link mode resolves it.
 
 Each unit is described in its own design below.
 

@@ -88,22 +88,19 @@ sections:
               - TraversalSubsystem_Reporting_CountsMissingLiteralsAndUnreadable
               - TraversalSubsystem_Reporting_PathLongerThan260_ListedNotCrashed
 
-          - id: FileScope-Traversal-DeniedEntries
+          - id: FileScope-Traversal-UnnormalizableNames
             title: >-
-              In the within and block modes the Traversal subsystem shall not list a folder, and not select a file, that
-              a deny pattern of the scope refuses, and shall report each as a Refused diagnostic with the Denied fault,
-              sorted with the other diagnostics by path and kind, while it selects the entries that are not denied.
+              The Traversal subsystem shall neither select nor enter a listed entry whose name has no Unicode
+              normalization form (an unpaired surrogate or U+FFFE), never throw for one, and report no diagnostic for
+              it, while it selects the other entries of the same folder.
             justification: |
-              Decomposes FileScope-System-DenyPatternsListings (FileScope issue 58, decision C17). Every folder and file
-              of a walk is opened through the scope's decision, so a denied entry is refused where any refusal is, and
-              it is reported rather than hidden: a match that silently left out an entry would be a short result that does
-              not say so (decision C6). The diagnostic names the entry (threat model R34).
+              Decomposes FileScope-System-InvalidCodePoints (FileScope issue 44). A name that cannot be normalized
+              matches no pattern, so it is not a match; the listing of the scope still returns it, and a walk passes it
+              over without failing the rest of the glob.
             children:
-              - FileScope-Traversal-TreeWalker-Denied
               - FileScope-Traversal-TreeWalker-Unnormalizable
-              - FileScope-Traversal-GlobEnumerator-Denied
             tests:
-              - TraversalSubsystem_Glob_DeniedEntriesReportedAsRefusedDiagnostics
+              - FileScope_PlainMatching_InvalidCodePointInName_MatchesNothingNeverThrows
 
           - id: FileScope-Traversal-ContainedListing
             title: >-

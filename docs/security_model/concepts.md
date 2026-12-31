@@ -11,7 +11,7 @@ two opt-ins:
 | Base folder | The folder that relative paths are resolved against; always explicit | `BaseDirectory` |
 | Roots | The folders or single files the program may use | `Roots` |
 | Level (link mode) | How links, hard links, mounts, and file systems are treated | `LinkMode` |
-| Access rules | Whether the scope is read-only, and which parts of a root are withheld | `ReadOnly`, `DenyPatterns` |
+| Access rules | Whether the scope is read-only | `ReadOnly` |
 | Opt-in: hard links | A directly named hard link may be read, written, deleted, or moved | `AllowHardLinks` |
 | Opt-in: reduced guarantees | A root or file system FileScope cannot verify may be used | `AcceptReducedGuarantees` |
 
@@ -90,23 +90,6 @@ whether or not `ReadOnly` is set, and a change to the file of a file root is ref
 scope contains it, because the decision is made by file identity. There is no per-root write flag: a write reaches only
 a folder root of a scope that is not read-only, so "a root that permits writing" never means more than that.
 
-## Deny Patterns
-
-A scope at `Within` or `Block` can withhold parts of a root with `DenyPatterns`, for example `docs/secrets/**` or
-`**/.git`. A deny pattern can only refuse; it never allows anything a root does not grant. It is written relative to a
-root, matched ignoring case on every platform, and anchored to the deepest root that contains the entry. A pattern that
-matches a folder withholds everything in it, and the root itself is never denied. At `Follow` a scope with deny patterns
-is refused when it is created, because level 1 has no roots to anchor a pattern to and a pattern must never be silently
-ignored.
-
-The match is made on the *real path of the entry that was opened*, or on the exact name an operation is about to use
-below a folder that was opened, never on the spelling the caller wrote. A link whose own name a pattern refuses is
-`Denied` wherever the scope would otherwise refuse it as a link (at `Block`), for a read, a listing, a change, and a
-move alike. A listing leaves a denied entry out and reports it as a diagnostic, so that a short listing is never
-mistaken for the whole folder. Deny patterns are a narrowing rule,
-not a way to make content unreachable by anyone: another name of the same content (a hard link under `AllowHardLinks`, a
-path below another root) is not denied, and a host that must not leak a file keeps it outside every root.
-
 ## Decisions and Faults
 
 An operation either succeeds or is refused with exactly one *fault*, a stable code. The throwing and the `Try` forms of
@@ -119,11 +102,12 @@ an operation report the same fault and the same message. The faults that appear 
 | `HardLinkRefused` | A file with more than one hard link, refused at the contained levels |
 | `MountCrossing` | An entry on another mounted file system than the folder that holds it |
 | `NetworkRefused` | An entry on a network share or a file system not known to be local |
-| `Denied` | A write in a read-only scope, a change through a file root, or a deny pattern |
+| `Denied` | A write in a read-only scope, or a change through a file root |
 | `Exists`, `NotFound` | The entry exists where it must not, or does not exist |
 | `NotRegularFile`, `NotEmpty` | A root or a folder where a file is meant, or a folder that still has entries |
 | `Unsupported` | An operation that this call or platform cannot do, such as a folder moved into itself |
 | `InvalidName`, `AlternateStream`, `ShortName` | A spelling that a name rule refuses before anything is looked up |
+| `TooLong` | A name longer than the operating system allows, refused before anything is looked up |
 | `InvalidOption` | A scope that cannot be created at this level, such as roots at `Follow` |
 
 A refusal never reveals more than the caller already wrote: a `LinkRefused` names the link as the caller wrote it, never

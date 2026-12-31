@@ -51,6 +51,6 @@ User Guide, which is also published as REF-1.
 
 The contract is deliberately small. It offers three values and a list of roots, and no switch for hard links or reduced
 guarantees until a real user needs one: a user who needs them runs with `--file-access follow` or moves the files.
-There is no command-line option for deny patterns either. A tool that must withhold parts of a root sets deny patterns
-itself, in code, and only when the level is not `follow`, since a scope refuses them at `Follow`. A tool that needs a
-level that the contract does not offer is a host with its own scope, and it follows the model of this document directly.
+There is no command-line option to withhold parts of a root either, because FileScope does not do that: name-level
+policy, such as excluding `.git`, belongs to the tool or its host. A tool that needs a level that the contract does not
+offer is a host with its own scope, and it follows the model of this document directly.

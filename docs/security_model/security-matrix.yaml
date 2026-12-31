@@ -21,9 +21,10 @@
 #   {na: <reason>}      nothing to decide at this level, because Follow has no roots (marker not-applicable)
 # Optional in a cell: requires (extra machine conditions), as (the members of the scenario this level replaces, a
 # stated stand-in, marker fixture-substitute), note, and on (the outcome where a platform condition holds, marker
-# platform-difference): {refuse: Denied, on: {hard-link-paths-ambiguous: {refuse: Denied}}} reads 'the cell says what it
-# says, except where the platform condition holds, where it says this'. The tests take the condition from the platform
-# primitives; the checks hold the staircase for the matrix as it reads on each such platform too.
+# platform-difference): {refuse: A, on: {some-condition: {refuse: B}}} reads 'the cell says what it says, except
+# where the platform condition holds, where it says this'. The tests take the condition from the platform
+# primitives; the checks hold the staircase for the matrix as it reads on each such platform too. The matrix
+# defines no platform condition at present.
 #
 # Scenario words are a closed vocabulary (tools/.../Vocabulary.cs); the test executor maps each to a fixture and a call.
 # Paths are relative to the root; {root}, {outside}, {base} and {other} stand for the absolute folders. {high}, {low} and
@@ -60,7 +61,6 @@ effects:
   deleted: {kind: plain, label: deleted}
   moved: {kind: plain, label: moved}
   listed: {kind: plain, label: listed}
-  listed-reported: {kind: plain, label: 'listed, denied reported'}
   exists-nothing-done: {kind: plain, label: 'exists, nothing created'}
   reduced: {kind: plain, label: 'allowed, reduced'}
   scope-created: {kind: plain, label: scope created}
@@ -85,15 +85,13 @@ requires:
     store names as UTF-8, which cannot spell one)
 
 # The platform conditions that a cell may state a different outcome for (on), and what each names. They are facts of the
-# platform that the library reports, not machine capabilities, so a cell is never skipped for one.
-platforms:
-  hard-link-paths-ambiguous: macOS, where the real path of a hard-linked file may name any of its links (the primitives
-    report HardLinkPathsAmbiguous), so a scope with deny patterns cannot match the name and fails closed with Denied
-    before the hard-link rule
+# platform that the library reports, not machine capabilities, so a cell is never skipped for one. None is defined at
+# present.
+platforms: {}
 
 # The kinds of exception to the staircase, with the text the document prints.
 exceptions:
-  config-error: The scope cannot be created at this level (Follow has no roots and no deny patterns); this is a
+  config-error: The scope cannot be created at this level (Follow has no roots); this is a
     caller mistake, not an access decision.
   not-applicable: Follow has no roots, so there is nothing to refuse.
   kind-difference: Allowed at two levels with a different action (Follow replaces the name, Within writes the target);
@@ -101,8 +99,8 @@ exceptions:
   option-row: The row sets an option of the scope, so its levels compare only for equal options.
   fixture-substitute: The level cannot build the fixture (no file root at Follow, no injected mount); a stated stand-in
     is run instead.
-  name-rule: A spelling the form of which is refused by a name rule (a trailing dot or space, an alternate stream, a
-    written 8.3 alias) before anything is looked up.
+  name-rule: A spelling the form of which is refused by a name rule (a name longer than the operating system allows, a
+    trailing dot or space, an alternate stream, a written 8.3 alias) before anything is looked up.
   platform-difference: The outcome differs on a platform (stated by condition in the cell, marked with a dagger on the
     heatmap); the staircase holds on that platform as well.
 
@@ -466,32 +464,6 @@ rows:
       follow: {allow: link-removed}
       within: {allow: link-removed}
       block: {refuse: LinkRefused}
-
-  # The target decides where the link's own name is denied: Within follows the link and decides on the real path of what it
-  # opens, Block meets the link and the deny rule of its name comes first (Denied, not LinkRefused; rows deny-link-name-*)
-  - id: deny-link-name-read
-    tier: 1
-    group: read
-    title: read via a link whose own name is denied
-    oracle: [G7a]
-    scenario: {tree: deny-links, op: read, path: other/.git/o.txt}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: allowed}
-      block: {refuse: Denied}
-
-  - id: deny-link-name-list
-    tier: 1
-    group: read
-    title: list a link whose own name is denied
-    oracle: [G7a]
-    scenario: {tree: deny-links, op: list, path: other/.git}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: listed-reported}
-      block: {refuse: Denied}
 
   - id: move-link
     tier: 1
@@ -1007,316 +979,12 @@ rows:
       within: {refuse: NotEmpty}
       block: {refuse: NotEmpty}
 
-  # Decision C17: deny patterns (docs/secrets/** and **/.git unless the row says otherwise)
-  - id: deny-control-read
+  # A name with no Unicode normalization form (an unpaired surrogate or U+FFFE; issue 44) matches no glob pattern and is
+  # no reason to refuse a read of the entry on a file system that can hold it (NTFS)
+  - id: read-name-without-normalized-form
     tier: 0
     group: gate
-    title: control, read what no pattern matches
-    scenario: {tree: deny, op: read, path: docs/public.md}
-    variants:
-      - {path: src/app.cs}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: allowed}
-      block: {allow: allowed}
-
-  - id: deny-control-write
-    tier: 0
-    group: gate
-    title: control, write and create what no pattern matches
-    scenario: {tree: deny, op: write, path: docs/ok.txt}
-    variants:
-      - {op: create-new, path: docs/ok2.txt}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: created}
-      block: {allow: created}
-
-  - id: deny-control-move
-    tier: 0
-    group: gate
-    title: control, move what no pattern matches
-    scenario: {tree: deny, op: move, path: docs/public.md, to: docs/ok/public.md}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: moved}
-      block: {allow: moved}
-
-  - id: deny-control-list
-    tier: 0
-    group: gate
-    title: control, list a folder with no denied entry
-    scenario: {tree: deny, op: list, path: other}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: listed}
-      block: {allow: listed}
-
-  - id: deny-read-denied
-    tier: 5
-    group: gate
-    title: read, stat or list a denied entry
-    scenario: {tree: deny, op: read, path: docs/secrets/key.txt}
-    variants:
-      - {op: info}
-      - {op: real-path}
-      - {op: list, path: docs/secrets}
-      - {path: src/.git/config}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-read-missing-below-denied
-    tier: 5
-    group: gate
-    title: read a missing name below a denied folder (residual)
-    scenario: {tree: deny, op: read, path: docs/secrets/missing.txt}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: NotFound}
-      block: {refuse: NotFound}
-
-  - id: deny-write-denied
-    tier: 5
-    group: gate
-    title: write, create, CreateFolder at a denied name
-    scenario: {tree: deny, op: write, path: docs/secrets/key.txt}
-    variants:
-      - {path: docs/secrets/new.txt}
-      - {path: docs/secrets/a/b/new.txt}
-      - {op: create-new, path: docs/secrets/new2.txt}
-      - {op: create-folder, path: docs/secrets/sub}
-      - {op: create-folder, path: docs/secrets/empty}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-delete-denied
-    tier: 5
-    group: gate
-    title: delete a denied entry, or a tree holding one
-    scenario: {tree: deny, op: delete, path: docs/secrets/key.txt}
-    variants:
-      - {op: delete-if}
-      - {op: delete-empty, path: docs/secrets/empty}
-      - {op: delete-tree, path: docs/secrets}
-      - {op: delete-tree, path: docs}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-move-denied
-    tier: 5
-    group: gate
-    title: move into or out of a denied area (or a holder)
-    scenario: {tree: deny, op: move, path: docs/secrets/key.txt, to: docs/moved.txt}
-    variants:
-      - {path: docs/public.md, to: docs/secrets/public.md}
-      - {path: docs/public.md, to: docs/secrets/fresh/public.md}
-      - {path: docs/secrets/nested, to: docs/nested}
-      - {path: src/.git, to: src/dot-git}
-      - {path: docs, to: pub}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-list-reports
-    tier: 0
-    group: gate
-    title: list a folder holding a denied entry (reported)
-    scenario: {tree: deny, op: list, path: src}
-    variants:
-      - {path: docs}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: listed-reported}
-      block: {allow: listed-reported}
-
-  - id: deny-read-through-link
-    tier: 5
-    group: gate
-    title: read through a link whose target is denied
-    scenario: {tree: deny, op: read, path: docs/innocent/key.txt}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: LinkRefused}
-
-  # Decision C14 (G7): a name that the deny patterns refuse is Denied before any other reason about that name. A link
-  # whose own name is denied is Denied wherever the walk or the final name meets it, so a change is Denied at both
-  # contained levels (the written name is matched first), and at Block a read or a listing is Denied too, where the link
-  # would be refused as a link. At Within a read follows the link and decides on the real path of what it opens, so the
-  # link's own name is never matched there and the target decides (the rows of tier 1).
-  - id: deny-link-name-write
-    tier: 5
-    group: gate
-    title: write or create at a link with a denied name
-    oracle: [G7a]
-    scenario: {tree: deny-links, op: write, path: other/.git}
-    variants:
-      - {op: create-new}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-link-name-delete
-    tier: 5
-    group: gate
-    title: delete or DeleteTree a link with a denied name
-    oracle: [G7a]
-    scenario: {tree: deny-links, op: delete, path: other/.git}
-    variants:
-      - {op: delete-if}
-      - {op: delete-tree}
-      - {op: delete-empty}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-link-name-move
-    tier: 5
-    group: gate
-    title: move a link with a denied name, or onto one
-    oracle: [G7a]
-    scenario: {tree: deny-links, op: move, path: other/.git, to: other/moved}
-    variants:
-      - {path: docs/public.md, to: other/.git, overwrite: true}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-hard-linked
-    tier: 5
-    group: gate
-    title: read a hard-linked denied file (deny decides first)
-    scenario: {tree: deny-hard, op: read, path: docs/secrets/hl.txt}
-    requires: [hard-link]
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  # The allowed name of a hard link to a denied file. Deny decides first on every platform, then the hard-link rule (G7),
-  # but where the real path of a hard-linked file may name any of its links the name cannot be matched, so deny fails closed
-  # and the answer is Denied instead of HardLinkRefused (both refuse; the difference only over-blocks).
-  - id: deny-hard-alias
-    tier: 5
-    group: gate
-    title: read the allowed name of a hard link to a denied file
-    scenario: {tree: deny-hard-alias, op: read, path: docs/alias.txt}
-    requires: [hard-link]
-    markers: [config-error, platform-difference]
-    cells:
-      follow: {config: InvalidOption}
-      within:
-        refuse: HardLinkRefused
-        on: {hard-link-paths-ambiguous: {refuse: Denied}}
-      block:
-        refuse: HardLinkRefused
-        on: {hard-link-paths-ambiguous: {refuse: Denied}}
-
-  # Names with no Unicode normalization form (an unpaired surrogate or U+FFFE; issue 44). Such a name is never matched as it
-  # is, because a spelling that avoids the normalized comparison could avoid a pattern that matches its normalized
-  # spelling, so where deny patterns are set it is refused (fail closed): Denied for a final name, for a name that a
-  # subtree scan meets (nothing is moved or deleted), and for a real name on disk; a listing leaves it out and reports it.
-  # With no deny pattern it is no reason to refuse. The patterns are '**/.git' alone, so the name is the only reason.
-  - id: deny-invalid-final-name
-    tier: 5
-    group: gate
-    title: change at a final name with no normalized form
-    scenario: {tree: deny, op: write, path: "docs/a{high}b", deny: ["**/.git"]}
-    variants:
-      - {path: "docs/a{low}b"}
-      - {path: "docs/a{fffe}b"}
-      - {path: "docs/a{high}b/f.txt"}
-      - {op: create-new}
-      - {op: create-folder}
-      - {op: delete}
-      - {op: move, path: docs/public.md, to: "docs/a{high}b"}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-invalid-listed
-    tier: 0
-    group: gate
-    title: list a folder that holds an entry with no normalized form (reported)
-    scenario: {tree: invalid-injected, op: list, path: docs, deny: ["**/.git"]}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: listed-reported}
-      block: {allow: listed-reported}
-
-  - id: deny-invalid-held
-    tier: 5
-    group: gate
-    title: delete or move a tree that holds an entry with no normalized form
-    scenario: {tree: invalid-injected, op: delete-tree, path: docs, deny: ["**/.git"]}
-    variants:
-      - {op: move, to: moved}
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-invalid-disk-read
-    tier: 5
-    group: gate
-    title: read or list a real entry whose name has no normalized form
-    scenario: {tree: invalid-disk, op: read, path: "docs/lone{high}.txt", deny: ["**/.git"]}
-    variants:
-      - {path: "docs/dir{low}/inner.txt"}
-      - {op: list, path: "docs/dir{low}"}
-      - {op: delete-tree, path: docs}
-    requires: [lone-surrogate-names]
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: Denied}
-      block: {refuse: Denied}
-
-  - id: deny-invalid-disk-listed
-    tier: 0
-    group: gate
-    title: list a folder that holds a real entry whose name has no normalized form (reported)
-    scenario: {tree: invalid-disk, op: list, path: docs, deny: ["**/.git"]}
-    requires: [lone-surrogate-names]
-    markers: [config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {allow: listed-reported}
-      block: {allow: listed-reported}
-
-  - id: deny-control-invalid-name
-    tier: 0
-    group: gate
-    title: control, read a real entry whose name has no normalized form where no pattern is set
+    title: read a real entry whose name has no normalized form
     scenario: {tree: invalid-disk, op: read, path: "docs/lone{high}.txt"}
     variants:
       - {path: "docs/dir{low}/inner.txt"}
@@ -1343,23 +1011,6 @@ rows:
       within: {allow: reduced}
       block: {allow: reduced}
 
-  - id: deny-fat-alias-arg
-    tier: 6
-    group: gate
-    title: the 8.3 alias of a denied name on a FAT volume + ARG
-    scenario: {tree: deny-fat, op: write, path: "docs/LONGFI~1.TXT", deny: ["docs/LongFileName.txt"]}
-    variants:
-      - {op: create-new}
-      - {op: delete}
-      - {op: move, path: docs/public.md, to: "docs/LONGFI~1.TXT"}
-    options: [accept-reduced]
-    requires: [native-primitives]
-    markers: [option-row, config-error]
-    cells:
-      follow: {config: InvalidOption}
-      within: {refuse: ShortName}
-      block: {refuse: ShortName}
-
   - id: read-hard-linked-ahl
     tier: 6
     group: read
@@ -1372,23 +1023,6 @@ rows:
       follow: {allow: allowed}
       within: {allow: allowed}
       block: {allow: allowed}
-
-  - id: deny-hard-alias-ahl
-    tier: 6
-    group: gate
-    title: read the allowed name of a hard link to a denied file + AHL
-    scenario: {tree: deny-hard-alias, op: read, path: docs/alias.txt}
-    options: [allow-hard-links]
-    requires: [hard-link]
-    markers: [config-error, option-row, platform-difference]
-    cells:
-      follow: {config: InvalidOption}
-      within:
-        allow: allowed
-        on: {hard-link-paths-ambiguous: {refuse: Denied}}
-      block:
-        allow: allowed
-        on: {hard-link-paths-ambiguous: {refuse: Denied}}
 
   - id: write-hard-linked-ahl
     tier: 6
@@ -1477,80 +1111,13 @@ rows:
 # row. A spelling is never looser than the plain spelling; where the form itself is refused first, the name rule is
 # declared (marker name-rule).
 spellings:
-  - id: spell-deny-case
-    base: deny-read-denied
-    spelling: case
-    path: DOCS/SECRETS/KEY.TXT
-    requires: [case-insensitive-fs]
-
-  - id: spell-deny-dot-segment
-    base: deny-read-denied
-    spelling: dot segments
-    path: ./docs/./secrets/../secrets/key.txt
-
-  - id: spell-deny-double-separator
-    base: deny-read-denied
-    spelling: doubled separator
-    path: docs//secrets//key.txt
-
-  - id: spell-deny-absolute
-    base: deny-read-denied
-    spelling: absolute path
-    path: '{root}/docs/secrets/key.txt'
-
-  - id: spell-deny-extended-prefix
-    base: deny-read-denied
-    spelling: extended prefix
-    path: '\\?\{root}\docs\secrets\key.txt'
-    requires: [windows]
-
-  - id: spell-deny-trailing-dot
-    base: deny-read-denied
-    spelling: trailing dot
-    path: docs/secrets/key.txt.
-    requires: [windows]
-    markers: [name-rule]
-    cells:
-      within: {refuse: InvalidName}
-      block: {refuse: InvalidName}
-
-  - id: spell-deny-trailing-space
-    base: deny-read-denied
-    spelling: trailing space
-    path: 'docs/secrets/key.txt '
-    requires: [windows]
-    markers: [name-rule]
-    cells:
-      within: {refuse: InvalidName}
-      block: {refuse: InvalidName}
-
-  - id: spell-deny-stream
-    base: deny-read-denied
-    spelling: alternate stream
-    path: 'docs/secrets/key.txt:s'
-    requires: [windows]
-    markers: [name-rule]
-    cells:
-      within: {refuse: AlternateStream}
-      block: {refuse: AlternateStream}
-
-  - id: spell-deny-short-name
-    base: deny-read-denied
-    spelling: written 8.3 alias
-    path: docs/SECRET~1/key.txt
-    requires: [windows, short-names]
-    markers: [name-rule]
-    cells:
-      within: {refuse: ShortName}
-      block: {refuse: ShortName}
-
-  - id: spell-deny-write-overlong-name
-    base: deny-write-denied
+  - id: spell-write-overlong-name
+    base: write-plain-replaced
     spelling: overlong name
-    path: 'docs/secrets/key.txt{overlong}'
-    requires: [windows]
+    path: 'docs/t.txt{overlong}'
     markers: [name-rule]
     cells:
+      follow: {refuse: TooLong}
       within: {refuse: TooLong}
       block: {refuse: TooLong}
 

@@ -56,7 +56,7 @@ public static class PathIdentity
     /// <remarks>
     ///     Text that cannot be normalized, an unpaired surrogate or U+FFFE (a name NTFS can store, which the .NET
     ///     normalization APIs refuse with <see cref="ArgumentException"/>), reports false so a caller chooses what an
-    ///     unnormalizable name means: a glob matches nothing with it, a deny decision refuses it (fail closed), and an
+    ///     unnormalizable name means: a glob matches nothing with it, a decision on a name refuses it (fail closed), and an
     ///     identity comparison uses it as it is. The rule is the same on every platform: the runtime's own refusal
     ///     (which differs by platform) is only a backstop for a code point this does not name. ASCII is always valid and
     ///     already normalized, so it is returned without a scan of the normalization tables.

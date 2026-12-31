@@ -209,11 +209,9 @@ public sealed class Scope : IDisposable, IResourceResolver
     /// <exception cref="PathException">
     ///     Thrown with <see cref="PathFault.Unsupported"/> for a base that is not fully qualified, or for a contained scope
     ///     on a platform without race-safe operations unless reduced guarantees are accepted; with
-    ///     <see cref="PathFault.InvalidOption"/> for an undefined link mode or durability, roots or deny patterns in the follow
-    ///     mode, or no roots in a contained mode; with <see cref="PathFault.InvalidPattern"/> (or the path fault of a drive-relative,
-    ///     root-relative, or device-namespace form) for a deny pattern that is empty, malformed, rooted, or leads with
-    ///     '..'; and with <see cref="PathFault.NotFound"/> for a root that does not exist or is neither a regular
-    ///     file nor a folder. Deny patterns are validated before any root is opened.
+    ///     <see cref="PathFault.InvalidOption"/> for an undefined link mode or durability, roots in the follow
+    ///     mode, or no roots in a contained mode; and with <see cref="PathFault.NotFound"/> for a root that does not exist
+    ///     or is neither a regular file nor a folder.
     /// </exception>
     /// <exception cref="PathAccessException">
     ///     Thrown with <see cref="PathFault.NetworkRefused"/> in a contained mode for a root that is not on a known local
@@ -267,24 +265,6 @@ public sealed class Scope : IDisposable, IResourceResolver
             primitives = ManagedPrimitives.Instance;
         }
 
-        // Deny patterns are anchored to roots, so a scope without a boundary has nothing to anchor them to; a null pattern
-        // and a malformed one are refused here, before any root is opened, so no handle can leak
-        ArgumentNullException.ThrowIfNull(options.DenyPatterns);
-        foreach (var pattern in options.DenyPatterns)
-        {
-            ArgumentNullException.ThrowIfNull(pattern);
-        }
-
-        if (!contained && options.DenyPatterns.Count > 0)
-        {
-            throw new PathException(
-                PathFault.InvalidOption,
-                options.DenyPatterns[0],
-                "deny patterns apply only to the within and block modes: they are anchored to the roots");
-        }
-
-        var deny = DenyRules.Create(options.DenyPatterns, primitives.Rules);
-
         // Open the roots; without the opt-in a root not on a known local file system is refused, closing every root
         var roots = RootSet.Open(primitives, options.BaseDirectory, options.Roots, options.LinkMode, options.AcceptReducedGuarantees);
         if (contained && !options.AcceptReducedGuarantees)
@@ -299,7 +279,7 @@ public sealed class Scope : IDisposable, IResourceResolver
             }
         }
 
-        var evaluator = new AccessEvaluator(roots, options.AllowHardLinks, options.ReadOnly, deny);
+        var evaluator = new AccessEvaluator(roots, options.AllowHardLinks, options.ReadOnly);
         return new Scope(roots, evaluator, new PathWalker(roots, evaluator, useKernelFastPath), options.Durability);
     }
 
@@ -330,9 +310,7 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     <see cref="LinkMode.Block"/>, the target replaced at <see cref="LinkMode.Within"/> when it is under a folder
     ///     root, the name replaced at <see cref="LinkMode.Follow"/>), as is a hard-linked destination (refused unless
     ///     <see cref="ScopeOptions.AllowHardLinks"/> is set). A write that must not be attempted without knowing that is made
-    ///     with the <c>Try</c> form, whose decision carries the refusal and changes nothing. The check does not decide the
-    ///     scope's deny patterns either: a denied path is found on the real path of the opened entry, which a lexical
-    ///     check cannot see, so an allowed check of a denied path is refused when the path is used.
+    ///     with the <c>Try</c> form, whose decision carries the refusal and changes nothing.
     /// </remarks>
     /// <param name="path">The path as written.</param>
     /// <param name="access">The access to decide on: <see cref="ScopeAccess.Read"/> or <see cref="ScopeAccess.Write"/>.</param>
@@ -567,11 +545,7 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///     A folder that does not record the types of its entries makes the primitives classify each from the metadata
     ///     of its name without opening it; when that reaches another file system (a mount point), the listing is refused
     ///     with <see cref="PathFault.NetworkRefused"/> in the contained modes, or, with
-    ///     <see cref="ScopeOptions.AcceptReducedGuarantees"/>, allowed and marked reduced. Each listed name is also decided
-    ///     by the scope's deny patterns (<see cref="ScopeOptions.DenyPatterns"/>) on the folder's real path plus the name: a
-    ///     denied entry is left out of the entries and reported in <see cref="ScopedListing.Diagnostics"/> as a
-    ///     <see cref="PathDiagnosticKind.Refused"/> diagnostic with <see cref="PathFault.Denied"/>, never silently omitted.
-    ///     A denied folder is refused as a whole with <see cref="PathFault.Denied"/>.
+    ///     <see cref="ScopeOptions.AcceptReducedGuarantees"/>, allowed and marked reduced.
     /// </remarks>
     /// <param name="folder">The folder path as written.</param>
     /// <param name="listing">The listing when allowed; otherwise <see langword="null"/>.</param>
@@ -612,27 +586,14 @@ public sealed class Scope : IDisposable, IResourceResolver
 
         decision = decision.WithReducedGuarantees(listed.ReducedGuarantees);
         var resolved = FsPath.Resolve(_roots.BaseDirectory, folder, _roots.Rules);
-
-        // The deny patterns decide each listed name on the folder's real path plus the name; a denied entry is reported,
-        // not listed, and never silently omitted
-        var deniedNames = _evaluator.DeniedListedNames(result.RealPath, names);
-        var deniedSet = deniedNames.Select(denied => denied.Name).ToHashSet(StringComparer.Ordinal);
-        var report = new WalkReport(_roots.BaseDirectory, _roots.Rules);
-        foreach (var denied in deniedNames.OrderBy(denied => denied.Name, StringComparer.Ordinal))
-        {
-            var display = report.Display(new ResolvedPath(resolved.Root, [.. resolved.Segments, denied.Name], resolved.Rules));
-            report.Refused(display, PathDecision.Refuse(PathFault.Denied, display, denied.Hint));
-        }
-
         var entries = names
-            .Where(entry => !deniedSet.Contains(entry.Name))
             .OrderBy(entry => entry.Name, StringComparer.Ordinal)
             .Select(entry => new ScopedEntry(
                 new ResolvedPath(resolved.Root, [.. resolved.Segments, entry.Name], resolved.Rules).Text,
                 entry.Name,
                 entry.Kind))
             .ToList();
-        listing = new ScopedListing(folder, result.RealPath ?? resolved.Text, decision.ReducedGuarantees, entries, report.Diagnostics.AsReadOnly());
+        listing = new ScopedListing(folder, result.RealPath ?? resolved.Text, decision.ReducedGuarantees, entries);
         return true;
     }
 

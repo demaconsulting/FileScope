@@ -93,30 +93,17 @@ sections:
                   - TreeWalker_Walk_EntryOnOtherFileSystem_RefusedOrMarked
                   - TreeWalker_Walk_FolderNotLocal_RefusedOrMarked
 
-              - id: FileScope-Traversal-TreeWalker-Denied
-                title: >-
-                  In the contained modes the TreeWalker unit shall report a folder or file that the scope refuses for a
-                  deny pattern as a Refused diagnostic with the Denied fault, never list that folder, and never select
-                  that file, while it lists and selects the other entries of the same folder.
-                justification: |
-                  Decomposes FileScope-Traversal-DeniedEntries (FileScope issue 58, decision C17). The walker opens each
-                  listed name through the scope's decision, so a denied entry is refused as a folder or file of any other
-                  refusal is, and one denied entry must not lose the other matches.
-                tests:
-                  - TreeWalker_Walk_DeniedFolderAndFile_NotListedReportedRefused
-
               - id: FileScope-Traversal-TreeWalker-Unnormalizable
                 title: >-
                   The TreeWalker unit shall neither select nor enter a listed entry whose name has no Unicode
                   normalization form (an unpaired surrogate or U+FFFE) and shall never open it, passing it over silently
-                  without deny patterns and, when the scope has deny patterns, reporting it as a Refused diagnostic with
-                  the Denied fault, while it matches the other entries of the same folder.
+                  while it matches the other entries of the same folder.
                 justification: |
-                  Decomposes FileScope-Traversal-DeniedEntries (FileScope issue 44, decision C17). A name that cannot be
-                  normalized matches no pattern, so it is not a match; where a deny pattern could apply, no pattern can be
-                  proved not to match it, so it is refused and reported rather than hidden (decision C6).
+                  Decomposes FileScope-Traversal-UnnormalizableNames (FileScope issue 44). A name that cannot be
+                  normalized matches no pattern, so it is not a match, and one such name must not fail the rest of the
+                  walk.
                 tests:
-                  - TreeWalker_Walk_InvalidCodePointInEntryName_PassedOverOrRefusedWhenDenyPatternsSet
+                  - TreeWalker_Walk_InvalidCodePointInEntryName_SilentlyPassedOver
 
               - id: FileScope-Traversal-TreeWalker-MountBoundary
                 title: >-

@@ -219,7 +219,7 @@ internal sealed record PathKey(string Root, IReadOnlyList<string> Segments)
     /// </summary>
     /// <remarks>
     ///     Never throws. A name that has no normalized form (an unpaired surrogate or U+FFFE) reports false, and each
-    ///     caller decides: matching text or a walk's entry matches nothing, and a deny decision refuses it (fail closed).
+    ///     caller decides: matching text or a walk's entry matches nothing, and a decision on a name refuses it (fail closed).
     /// </remarks>
     /// <param name="name">The name.</param>
     /// <param name="prepared">The name in normalization form C when this returns true; the name unchanged otherwise.</param>
@@ -255,7 +255,7 @@ internal sealed record PathKey(string Root, IReadOnlyList<string> Segments)
     /// <remarks>
     ///     Only for a name a decision does not rest on: a pattern already validated by <see cref="PatternSplitter"/>, the
     ///     real path of a folder that anchors a walk, or a child whose name the caller already prepared with
-    ///     <see cref="TryPrepare"/>. A deny decision must never use it, because a name matched as it is could avoid a
+    ///     <see cref="TryPrepare"/>. A decision on a name must never use it, because a name matched as it is could avoid a
     ///     pattern that matches its normalized spelling.
     /// </remarks>
     /// <param name="name">The name.</param>

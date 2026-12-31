@@ -30,21 +30,8 @@ At level 1 (`Scope.Trusted()`, `LinkMode.Follow`) there are no roots and the cal
 default. At levels 2 and 3, hard links are refused unless the caller opts in with `AllowHardLinks`, which applies at
 either contained level, to reads, writes, deletions, and moves alike.
 
-A root is not necessarily reachable in full. At levels 2 and 3 a scope can also carry deny patterns
-(`ScopeOptions.DenyPatterns`, for example `**/.git` or `docs/secrets/**`): paths below a root that it never reads,
-lists, queries, writes, creates, deletes, or moves, however they are reached:
-
-| Level | `DenyPatterns` |
-| --- | --- |
-| 1. Anything goes | Refused when the scope is created (`InvalidOption`): there is no boundary to enforce them on |
-| 2. I have links but stay under my roots | Enforced on every operation, including both ends of a move |
-| 3. Trust nothing (default) | Enforced on every operation, including both ends of a move |
-
-A deny pattern can only refuse. A denied entry that exists, and the denied final name of a write, a creation, a
-deletion, or a move, are refused with `Denied`, also when nothing is there, and the refusal confirms that the path is
-denied. A read of a name that does not exist is the exception: it stays `NotFound`, as do the missing folders on the way
-to it, because nothing was opened to decide on (a residual that the CHANGELOG and the threat model state). A listing
-leaves a denied entry out and reports it as a diagnostic (`ScopedListing.Diagnostics`) rather than omitting it silently.
+A root is the whole grant: every path below it is reachable, and FileScope does one thing, safe file access.
+Name-level policy, such as excluding `.git`, belongs to the consumer.
 
 A write is made at a name, and a symbolic link or junction at that name means what the level says:
 
@@ -154,9 +141,6 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
   identity (a different file with the same name, or a case variant, is refused); it is read-only
 - 🏛️ **Roots Are Never Changed**: no operation of a scope deletes, replaces, or moves a root, the file of a file root,
   or a folder that holds a root, decided by file identity and never by path text, before anything is removed
-- 🙈 **Deny Patterns**: `ScopeOptions.DenyPatterns` (for example `**/.git`) withholds parts of a root from every
-  operation of a contained scope, matched on the real path of the opened entry and ignoring case; never allows
-  anything, and is refused at the follow level
 - 🚧 **Fails Closed**: Contained scopes refuse network and unknown file systems unless you accept less
 - ⚠️ **Reduced-Guarantee Reports**: With that opt-in, no operation loses a guarantee without a report
 - 🚦 **Decisions Without Exceptions**: `Try` forms of reads, writes, lists, and deletes return the fault
@@ -209,8 +193,7 @@ redirect an operation. Every feature maps onto these levels; no feature adds its
 **Planned, not part of the current API**: in-place rewriting with change detection (`Scope.ReplaceInPlace`),
 `ConfigLocator`, and `VariableExpander` (see the [User Guide][link-guide]). They are additive and arrive in later
 releases. Until they exist, FileScope does not detect a file that changes between a tool's read and its write; the
-threat model states this residual risk (R22) and what a host or tool must do meanwhile. Deny patterns are new in
-`0.4.0`, which is not yet released; their residual risks (R21 and R34) are in the threat model.
+threat model states this residual risk (R22) and what a host or tool must do meanwhile.
 
 ## Installation
 

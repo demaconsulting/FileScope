@@ -82,7 +82,7 @@ public class NativeComponentTests
 
     /// <summary>
     ///     Validates that a name that is far beyond the limit, as the 16-bit length of a native string would wrap, is
-    ///     refused with TooLong: a name of 32,779 code units that starts with a denied name must never be acted on.
+    ///     refused with TooLong: a name of 32,779 code units must never be cut to a short one and acted on.
     /// </summary>
     [Fact]
     public void NativeComponent_Check_WrappingLength_TooLong()

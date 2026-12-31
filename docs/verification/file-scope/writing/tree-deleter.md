@@ -38,8 +38,8 @@ fault.
     the link.
   - `TreeDeleter_DeleteTree_SymbolicLinkToFile_LinkRemovedTargetKept` - a symbolic link to an outside file inside the
     tree is removed and the file is kept.
-- `FileScope-Writing-TreeDeleter-LinkInTree` (decision C18; the scan comes after the root rule and the deny scan and
-  before the first removal):
+- `FileScope-Writing-TreeDeleter-LinkInTree` (decision C18; the scan comes after the root rule and before the first
+  removal):
   - `TreeDeleter_DeleteTree_FolderLinkAtAnyDepth_BlockRefusedBeforeAnyRemoval` - at Block a folder link directly below
     the top folder, four levels down, and one to a folder under the root each make `DeleteTree` of the tree
     `LinkRefused`, with no `LinkPath`, the message naming the link below the top folder and saying that the block mode
@@ -56,7 +56,7 @@ fault.
 - `FileScope-Writing-TreeDeleter-LinkScanFailClosed` (decision C18):
   - `TreeDeleter_DeleteTree_LinkAndUnreadableFolder_BlockFailsClosedNothingRemoved` - with a folder that cannot be
     listed (mode 000, or an access control entry that denies listing; skipped where the process can list it anyway) a
-    tree that also holds a link is `LinkRefused`, a scope with deny patterns refuses it with `Denied` as before, and a
+    tree that also holds a link is `LinkRefused`, and a
     tree with no link throws `UnauthorizedAccessException`, every file remaining.
   - `TreeDeleter_DeleteTree_FolderOnAnotherMount_BlockRefusedBeforeAnyRemoval` - with a folder below the tree reported
     on another mount (injected), twenty files beside it, `DeleteTree` is `MountCrossing` and the log of the primitives
@@ -81,7 +81,7 @@ fault.
     is removed as a name at every level without the allowance and without a per-file scan (by design, threat model R33
     and R35); the other name keeps the content.
   - `FileScope_DeleteTree_FaultOrder_GatesWalkNameRulesRootsThenScans` - the order for `DeleteTree`: the gate, the walk,
-    a missing name, the name rules (a link at Block, a hard-linked file), the roots, the deny scan, then the scan for a
+    a missing name, the name rules (a link at Block, a hard-linked file), the roots, then the scan for a
     link; every refusal removes nothing.
 - `FileScope-Writing-TreeDeleter-Roots` (decision C16; the roots are given to `OpenRoots`; the roots are decided after
   the rules of the top name):
@@ -97,15 +97,3 @@ fault.
     mode is `OutsideRoots`, and the outside folder remains.
   - `TreeDeleter_DeleteTree_RemovalDenied_ThrowsUnauthorized` - with every tree-entry removal denied (injected) the call
     throws `UnauthorizedAccessException` and the file remains.
-- `FileScope-Writing-TreeDeleter-DenyScan` (issue 58, decision C17; the subtree is scanned after the root rule and
-  before the first removal):
-  - `TreeDeleter_DeleteTree_SubtreeHoldsDenied_RefusedNothingDeleted` - a tree deletion is `Denied` up front when the
-    subtree holds a denied entry at any depth, so nothing is deleted (not even the entries that are not denied); a
-    denied top folder or name is refused by the reach; a tree that holds nothing denied is deleted whole.
-  - `TreeDeleter_DeleteTree_NoPatterns_Unchanged` - the control: a scope without deny patterns deletes a tree whose
-    names a pattern would have refused.
-- `FileScope-Writing-TreeDeleter-DenyRemoval` (issue 58, decision C17; each entry is matched again while it is removed):
-  - `TreeDeleter_DeleteTree_DeniedAppearsDuringDeletion_NotRemoved` - a denied entry that appears after the scan is
-    never
-    deleted: the deletion stops with `Denied` when it meets the entry, the entry and its content are kept, and only that
-    race can leave a partial deletion.

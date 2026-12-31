@@ -57,9 +57,3 @@ diagnostics.
 - `GlobEnumerator_Run_Result_CollectionsReadOnly` - the matches, missing literals, diagnostics, and counts of a result
   cannot be changed through `IList<T>` or `IDictionary<TKey, TValue>` casts (`NotSupportedException`), and the counts
   keep the order of the patterns as written.
-
-**FileScope-Traversal-GlobEnumerator-Denied** (issue 58, decision C17):
-
-- `GlobEnumerator_DeniedFile_RefusedDiagnosticNotMatch` - under deny patterns a denied file and a denied literal are
-  reported as `Refused` diagnostics with `Denied`, are neither matched nor reported as missing, and the files that are
-  not denied are matched.

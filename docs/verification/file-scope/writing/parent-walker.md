@@ -121,21 +121,3 @@ is checked), every refusal carries the expected fault, no folder is created outs
     the folders are created; it is not called when the parent exists; a refusal from it (`Exists` here) ends the reach
     with no folder and creates nothing; and it is not called when a link on the way ends the walk first
     (`LinkRefused`), so nothing is created outside either.
-- `FileScope-Writing-ParentWalker-DenyName` (issue 58, decision C17; deny is decided after the name rules and before
-  anything is changed):
-  - `ParentWalker_Reach_DeniedFinalName_RefusedBeforeAnyChange` - a denied final name is refused with `Denied` after the
-    name rules and before anything is changed, whether or not it exists, with its folder closed; a name that is not
-    denied, and every name in a scope without patterns, is reached.
-  - `ParentWalker_Reach_DeniedAncestorFolder_WalkFault` - a denied folder above the final name is refused by the walk
-    with
-    `Denied` whatever the name is, for a name that exists and one that does not, before the name rules.
-- `FileScope-Writing-ParentWalker-DenyChain`:
-  - `ParentWalker_CreateMissing_DeniedChain_NoFolderCreated` - the whole chain of folders still to be created, with the
-    final name, is decided once before the first folder is created: a denied name below a missing folder creates no
-    folder, the chain below a denied missing folder is refused, and the step before the first creation never runs for a
-    refused chain.
-- `FileScope-Writing-ParentWalker-DenyTarget`:
-  - `ParentWalker_ReachWriteTarget_DeniedTarget_RefusedViaLink` - a write target reached through a link (Within) is
-    decided as a name below the target's folder: a denied target name is `Denied`, a link whose target folder is denied
-    is refused by the walk, and a target that is not denied is returned (a symbolic link to a file needs a privilege on
-    Windows, where the test is skipped without it and failed instead where the run requires links).

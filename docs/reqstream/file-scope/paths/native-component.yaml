@@ -37,7 +37,8 @@ sections:
                   supplementary character as two code units or four bytes, and shall accept a component of exactly 255.
                 justification: |
                   A Windows native string holds a 16-bit byte length, so a name of 32,779 code units wrapped to 22 and
-                  named a denied file; a longer-than-limit name is refused instead of being cut, wrapped, or truncated.
+                  named an existing file the caller never named; a longer-than-limit name is refused instead of being
+                  cut, wrapped, or truncated.
                 tests:
                   - NativeComponent_Check_WindowsLength_255Accepted_256TooLong
                   - NativeComponent_Check_WrappingLength_TooLong

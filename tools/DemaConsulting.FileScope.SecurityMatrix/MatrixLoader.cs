@@ -254,7 +254,7 @@ internal static class MatrixLoader
     }
 
     /// <summary>
-    ///     Checks one scenario: it must exist, and its deny patterns, when written, must all hold a value.
+    ///     Checks one scenario: it must exist.
     /// </summary>
     /// <param name="scenario">The scenario as written, or <see langword="null"/>.</param>
     /// <param name="owner">The scenario's owner, for messages.</param>
@@ -264,12 +264,6 @@ internal static class MatrixLoader
         if (scenario is null)
         {
             problems.Add($"{owner} has no value");
-            return;
-        }
-
-        if (scenario.Deny is not null)
-        {
-            _ = Present(scenario.Deny, $"{owner}: 'deny'", problems);
         }
     }
 

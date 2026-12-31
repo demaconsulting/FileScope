@@ -51,9 +51,6 @@ internal sealed class ScenarioSpec
     /// <summary>Gets or sets the destination path of a move as written.</summary>
     public string? To { get; set; }
 
-    /// <summary>Gets or sets the deny patterns of the scope.</summary>
-    public List<string>? Deny { get; set; }
-
     /// <summary>
     ///     Returns a copy of this scenario in which every member that <paramref name="replacement"/> sets is replaced.
     /// </summary>
@@ -69,7 +66,6 @@ internal sealed class ScenarioSpec
         Tree = replacement?.Tree ?? Tree,
         Path = replacement?.Path ?? Path,
         To = replacement?.To ?? To,
-        Deny = replacement?.Deny ?? Deny,
     };
 }
 

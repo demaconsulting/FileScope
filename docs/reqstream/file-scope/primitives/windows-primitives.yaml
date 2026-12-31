@@ -308,7 +308,7 @@ sections:
                   its UTF-16 code units with a checked 16-bit byte length.
                 justification: |
                   The 16-bit length of a UNICODE_STRING wrapped, so a name of 32,779 code units named the first 11 of them
-                  and every operation acted on a denied file the policy never decided on (finding C1). The check is
+                  and every operation acted on an existing file the caller never named (finding C1). The check is
                   repeated at every entry point and where the string is built, so no caller can reach the call with a name
                   that was not decided on.
                 tests:

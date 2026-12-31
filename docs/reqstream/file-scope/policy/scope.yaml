@@ -26,21 +26,6 @@ sections:
                   - Scope_Create_TrustedAndContainedFactories_DefaultsApplied
                   - Scope_Create_InvalidOptions_Refused
 
-              - id: FileScope-Policy-Scope-DenyCreate
-                title: >-
-                  The Scope unit shall refuse to create a scope in the follow mode that has deny patterns with the
-                  InvalidOption fault, and a scope with a deny pattern that is empty, malformed, rooted, a drive form,
-                  begins with a parent segment, or names no entry with the InvalidPattern fault (and a null pattern with
-                  an ArgumentNullException), before any root is opened, so that no handle is held after the refusal.
-                justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). A pattern that could never
-                  match a path below a root would silently protect nothing, and the follow level has no roots to anchor a
-                  pattern to, so both are configuration errors reported when the scope is created, as the other options
-                  are, with no new fault.
-                tests:
-                  - Scope_Create_DenyPatternsAtFollow_InvalidOptionBeforeRootsOpened
-                  - Scope_Create_InvalidDenyPattern_Refused_NoHandleLeaked
-
               - id: FileScope-Policy-Scope-TrustedDefault
                 title: >-
                   The Scope unit shall create a scope in the follow mode with no roots when the options select no mode,
@@ -122,20 +107,16 @@ sections:
                   The Scope unit shall list the entries of a folder opened through the policy walk, not recursively,
                   sorted by ordinal name, reporting links as links without resolving them, and refusing with
                   NetworkRefused, unless reduced guarantees are accepted, in which case marking it reduced, a listing in
-                  a contained mode that classified an entry on another file system; and, when a deny pattern of the scope
-                  matches a listed entry, omit the entry from the list and report it in the Diagnostics of the listing as a
-                  Refused diagnostic with the Denied fault, sorted by ordinal name, and refuse the listing of a denied
-                  folder with the Denied fault.
+                  a contained mode that classified an entry on another file system, and returning every entry of the
+                  folder, including one whose name has no normalized form.
                 justification: |
                   Listing the opened handle keeps a listing inside the roots even when the folder is swapped later. A
-                  mount point classified from its metadata was reached without a locality decision. A denied entry is
-                  withheld and the withholding reported (the glob's refused entries are reported the same way), so a host
-                  is not told an entry is absent; the diagnostic names the entry (FileScope issue 58, threat model R34).
+                  mount point classified from its metadata was reached without a locality decision. A listing reports
+                  what the folder holds: a name that no pattern can match is still an entry (issue 44).
                 tests:
                   - Scope_List_FolderWithLinkAndFiles_SortedKindsPerMode
                   - Scope_List_EntryOnOtherFileSystem_RefusedOrMarkedReduced
-                  - Scope_List_DeniedEntries_OmittedAndReported
-                  - Scope_List_DeniedFolder_Denied
+                  - FileScope_List_InvalidCodePointInEntryName_ListedWhileGlobMatchesNothing
 
               - id: FileScope-Policy-Scope-Metadata
                 title: >-
@@ -226,34 +207,6 @@ sections:
                 tests:
                   - Scope_Write_LinkAtDestination_AppliedPerMode
                   - Scope_Check_WriteToLinkAndHardLinkName_LexicalOnlyAllowed
-
-              - id: FileScope-Policy-Scope-DenyCheck
-                title: >-
-                  The Scope unit shall keep the access check lexical with deny patterns: it shall allow a path that a deny
-                  pattern matches, because the check accesses no file system and cannot see the real path, and shall leave
-                  the decision to the operation that opens the entry.
-                justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17). The check promises no
-                  file-system access, as it does for a link or a hard-linked name, so an allowed check is not a promise;
-                  deciding a pattern on the text of a path would be the spelling decision the rule exists to avoid.
-                tests:
-                  - Scope_Check_DoesNotDecideDeny_Lexical
-
-              - id: FileScope-Policy-Scope-DenyRaces
-                title: >-
-                  In the contained modes the Scope unit shall refuse with the Denied fault the creation of a folder, and
-                  a move, whose folder or an ancestor of it was renamed into a denied place after the path was walked and
-                  before the change, creating and moving nothing.
-                justification: |
-                  Decomposes FileScope-Policy-DenyPatterns (FileScope issue 58, decision C17, threat model R34). The
-                  decision on the real path of a folder is only as current as its last read, so the folder's real path is
-                  read again at the seam just before the change. An ancestor renamed after that read is a residual race
-                  (R34), and the test pins the window that is closed.
-                tests:
-                  - "ubuntu@ScopeRace_CreateFolder_AncestorRenamedBeforeCreation_Denied"
-                  - "macos@ScopeRace_CreateFolder_AncestorRenamedBeforeCreation_Denied"
-                  - "ubuntu@ScopeRace_Move_AncestorRenamedBetweenReachAndSeam_Denied"
-                  - "macos@ScopeRace_Move_AncestorRenamedBetweenReachAndSeam_Denied"
 
               - id: FileScope-Policy-Scope-FaultPrecedence
                 title: >-

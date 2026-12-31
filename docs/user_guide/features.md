@@ -124,15 +124,6 @@ reference in the package's `api/` folder documents the members.
   hard-linked name needs `AllowHardLinks`, a root, a folder that holds a root, and the file of a file root are refused
   by identity, a folder never replaces and is never replaced, and a move between mounted file systems is
   `MountCrossing` and never copies
-- **FS-FEAT-045**: Deny patterns (0.4.0, unreleased): `ScopeOptions.DenyPatterns` withholds parts of a root from a
-  contained scope (`within` and `block`): a path that a pattern matches, or that lies below a folder that matches, is
-  refused with `Denied` for reads, metadata, listings, globs, writes, creations, deletions, and both ends of a move,
-  decided on the real path of the opened entry and never on the spelling written, ignoring case; a pattern can only
-  refuse, the root is never denied, patterns at `follow` are refused with `InvalidOption` and a pattern that could never
-  match with `InvalidPattern` when the scope is created, a denied name is `Denied` whether or not it exists, a move
-  of a folder and a tree deletion are refused when its content is, or after the move would be, denied (nothing is
-  deleted), and a listing or a glob reports each denied entry as a `Refused` diagnostic with `Denied`
-  (`ScopedListing.Diagnostics`) instead of omitting it silently (threat model R21 and R34)
 
 ## Planned, Not Yet Features
 

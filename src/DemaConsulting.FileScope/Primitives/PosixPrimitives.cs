@@ -335,7 +335,7 @@ internal abstract partial class PosixPrimitives : IFileSystemPrimitives
     ///     invalid sequence becomes the unpaired surrogate U+DC00 plus the byte value (the surrogate-escape idea of
     ///     Python); a real name can never contain an unpaired surrogate, so the reading is unambiguous
     ///     and the original bytes are recoverable. <see cref="Encoding.UTF8"/> would replace the same bytes with
-    ///     U+FFFD, a different and legitimate-looking name that a deny pattern would be matched against. Every consumer
+    ///     U+FFFD, a different and legitimate-looking name that a consumer would match or act on. Every consumer
     ///     that must match the name already refuses a name with no normalized form (issue 44), and
     ///     <see cref="NativeComponent"/> refuses to send such a name back to the kernel, so the name fails closed.
     /// </remarks>

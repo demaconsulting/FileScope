@@ -8,7 +8,7 @@ namespace DemaConsulting.FileScope.Tests.Support;
 ///     tree, so the hue of a cell of the security matrix is a tested claim.
 /// </summary>
 /// <param name="Allowed">True when the operation was allowed.</param>
-/// <param name="Config">True when the scope could not be created because the level takes no roots or deny patterns.</param>
+/// <param name="Config">True when the scope could not be created because the level takes no roots.</param>
 /// <param name="Fault">The fault name of a refusal or a configuration error; empty when allowed.</param>
 /// <param name="Effect">The effect of an allowed operation, read from the tree; empty for a refusal.</param>
 /// <param name="Problem">What broke an invariant of the scenario (a refusal that changed something), or null.</param>
@@ -105,8 +105,8 @@ internal static class SecurityMatrixExecutor
     }
 
     /// <summary>
-    ///     Reports the refusal of the scope itself: a configuration error at a level that takes no roots and no deny
-    ///     patterns, any other fault as a decision.
+    ///     Reports the refusal of the scope itself: a configuration error at a level that takes no roots, any other
+    ///     fault as a decision.
     /// </summary>
     /// <param name="fault">The fault.</param>
     /// <param name="before">The tree before the attempt.</param>
@@ -122,9 +122,8 @@ internal static class SecurityMatrixExecutor
     /// <param name="Text">The text read, or null.</param>
     /// <param name="Created">The created flag of a folder creation.</param>
     /// <param name="Deleted">The deleted flag of a conditional deletion.</param>
-    /// <param name="Diagnostics">The number of diagnostics of a listing.</param>
     /// <param name="PredicateRan">True when the predicate of a conditional deletion ran.</param>
-    private sealed record Outcome(PathDecision Decision, string? Text, bool Created, bool Deleted, int Diagnostics, bool PredicateRan);
+    private sealed record Outcome(PathDecision Decision, string? Text, bool Created, bool Deleted, bool PredicateRan);
 
     /// <summary>
     ///     Runs the operation of a scenario once.
@@ -141,7 +140,6 @@ internal static class SecurityMatrixExecutor
         string? text = null;
         var created = false;
         var deleted = false;
-        var diagnostics = 0;
         var ran = false;
         switch (s.Op)
         {
@@ -191,11 +189,7 @@ internal static class SecurityMatrixExecutor
                 scope.TryMove(path, s.To!, s.Overwrite ?? false, out decision);
                 break;
             case "list":
-                if (scope.TryList(path, out var listing, out decision))
-                {
-                    diagnostics = listing.Diagnostics.Count;
-                }
-
+                scope.TryList(path, out _, out decision);
                 break;
             case "info":
                 scope.TryGetInfo(path, out _, out decision);
@@ -210,7 +204,7 @@ internal static class SecurityMatrixExecutor
                 throw new InvalidOperationException($"the executor has no operation '{s.Op}'");
         }
 
-        return new Outcome(decision, text, created, deleted, diagnostics, ran);
+        return new Outcome(decision, text, created, deleted, ran);
     }
 
     /// <summary>
@@ -289,7 +283,7 @@ internal static class SecurityMatrixExecutor
             case "info" or "real-path":
                 return "allowed";
             case "list":
-                return o.Diagnostics > 0 ? "listed-reported" : "listed";
+                return "listed";
             case "create-scope":
                 return "scope-created";
             case "create-folder":
@@ -465,9 +459,6 @@ internal static class SecurityMatrixExecutor
         /// <summary>Gets or sets the primitives, or null for the platform primitives.</summary>
         public IFileSystemPrimitives? Primitives { get; set; }
 
-        /// <summary>Gets or sets the deny patterns, or null for none.</summary>
-        public List<string>? Deny { get; set; }
-
         /// <summary>Gets or sets the folder on another volume, or null.</summary>
         public string? OtherFolder { get; set; }
 
@@ -518,7 +509,7 @@ internal static class SecurityMatrixExecutor
             var hard = options.Contains("allow-hard-links");
             if (Roots is not null && (level != LinkMode.Follow || withRoots))
             {
-                return Tree.OpenScopeRoots(level, Roots, Primitives, allowHardLinks: hard, readOnly: readOnly, denyPatterns: Deny);
+                return Tree.OpenScopeRoots(level, Roots, Primitives, allowHardLinks: hard, readOnly: readOnly);
             }
 
             return Tree.OpenScope(
@@ -526,8 +517,7 @@ internal static class SecurityMatrixExecutor
                 Primitives,
                 allowHardLinks: hard,
                 acceptReducedGuarantees: options.Contains("accept-reduced"),
-                readOnly: readOnly,
-                denyPatterns: Deny);
+                readOnly: readOnly);
         }
 
         /// <inheritdoc/>
@@ -550,10 +540,6 @@ internal static class SecurityMatrixExecutor
             Tree.Write("real.txt", "REAL");
             Tree.Write("real/keep.txt", "KEEP");
             BuildTree(s.Tree ?? "plain");
-            if (s.Deny is not null)
-            {
-                Deny = s.Deny;
-            }
 
             var path = s.Path;
             var to = s.To;
@@ -634,59 +620,10 @@ internal static class SecurityMatrixExecutor
 
                     Roots = [t.Root, t.R("holder/inner"), t.R("empty-root"), t.R("sub/shared.txt"), t.O("secret.txt")];
                     break;
-                case "deny" or "deny-links" or "deny-hard" or "deny-hard-alias" or "invalid-injected" or "invalid-disk" or "deny-fat":
-                    t.Write("docs/public.md", "PUBLIC");
-                    t.Write("docs/secrets/key.txt", "KEY");
-                    t.Write("docs/secrets/nested/deep.txt", "DEEP");
-                    t.Folder("docs/secrets/empty");
-                    t.Write("src/app.cs", "APP");
-                    t.Write("src/.git/config", "GIT");
-                    t.Write("other/o.txt", "O");
-                    t.FolderLink("docs/innocent", t.R("docs/secrets"));
-                    if (name == "deny-links")
-                    {
-                        // A link whose own name is denied (**/.git) and whose target is allowed: the folder that holds it
-                        t.FolderLink("other/.git", t.R("other"));
-                    }
-
-                    if (name == "deny-hard")
-                    {
-                        t.HardLink("docs/secrets/hl.txt", t.O("h.txt"));
-                    }
-
-                    if (name == "deny-hard-alias")
-                    {
-                        // Another name of a denied file, outside the denied folder
-                        t.HardLink("docs/alias.txt", t.R("docs/secrets/key.txt"));
-                    }
-
-                    if (name == "invalid-injected")
-                    {
-                        // The listing of docs holds one more entry, named with a lone surrogate, that no file system could hold
-                        Primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform())
-                        {
-                            MapEntries = entries => entries.Any(entry => entry.Name == "public.md")
-                                ? [.. entries, new DirectoryEntry("a\uD800b", EntryKind.File)]
-                                : entries,
-                        };
-                    }
-
-                    if (name == "invalid-disk")
-                    {
-                        // Real entries that only a file system which keeps a lone surrogate in a name can hold (NTFS)
-                        t.Write("docs/lone\uD800.txt", "LONE");
-                        t.Write("docs/dir\uDC00/inner.txt", "INNER");
-                    }
-
-                    if (name == "deny-fat")
-                    {
-                        // A long name that a FAT volume would also resolve by its 8.3 alias, on a file system that is not local
-                        t.Write("docs/LongFileName.txt", "SECRET");
-                        Primitives = new FaultInjectingPrimitives(FileSystemPrimitives.ForCurrentPlatform()) { MapLocality = (_, _) => FileSystemLocality.Unknown };
-                    }
-
-                    // The fixtures that state their own patterns take them from the scenario
-                    Deny = name is "invalid-injected" or "invalid-disk" or "deny-fat" ? null : ["docs/secrets/**", "**/.git"];
+                case "invalid-disk":
+                    // Real entries that only a file system which keeps a lone surrogate in a name can hold (NTFS)
+                    t.Write("docs/lone\uD800.txt", "LONE");
+                    t.Write("docs/dir\uDC00/inner.txt", "INNER");
                     break;
                 case "scope-nested-link-in":
                     t.FolderLink("shared", t.R("real"));

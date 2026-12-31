@@ -653,9 +653,7 @@ internal sealed class OutputWriter
     ///     </para>
     ///     <para>
     ///         A missing name is created with <see cref="IFileSystemPrimitives.CreateFolder"/> relative to the held
-    ///         parent, after <see cref="AccessEvaluator.CheckFolderCreation"/>, which decides the scope's deny patterns on the
-    ///         real path of the held parent read again, so a denied name is refused before anything is created (a denied
-    ///         name is refused earlier too, by the reach, whether or not it exists); with <see cref="Durability.Durable"/> the parent is flushed after the
+    ///         parent; with <see cref="Durability.Durable"/> the parent is flushed after the
     ///         creation, and the new folder is opened from it as a walk opens it, so a link swapped in after the creation
     ///         is decided by the link mode and never entered. A folder is a success with nothing created, opened the same
     ///         way, so its file system and mount are decided as for any walk. A symbolic link or junction at the name is
@@ -714,14 +712,6 @@ internal sealed class OutputWriter
 
         if (existing is null)
         {
-            // The deny patterns of the scope refuse a folder here, immediately before it is created, on the real path of the
-            // held folder read again (decision C17), so a folder above that was renamed since the reach is caught
-            var allowed = Parents.Walker.Evaluator.CheckFolderCreation(folder, parent.Name, path);
-            if (!allowed.IsAllowed)
-            {
-                return (false, allowed);
-            }
-
             switch (Primitives.CreateFolder(folder, parent.Name))
             {
                 case ChangeStatus.Done:
@@ -853,12 +843,7 @@ internal sealed class OutputWriter
     ///         <see cref="PathFault.Unsupported"/>; a destination that is the source (the same entry, a case-only rename
     ///         and a hard link of the source included), a folder that would replace anything, anything that would replace
     ///         a folder, and any existing destination when the caller
-    ///         did not ask to overwrite are <see cref="PathFault.Exists"/>. Then <see cref="AccessEvaluator.CheckMoveEnds"/>:
-    ///         the scope's deny patterns (decision C17) re-checked at both ends, the source and the destination as it
-    ///         will be after the move (including the folders still to be created), and, for a folder, its subtree (a
-    ///         denied entry anywhere in it, where it is now or where it will be, refuses the move). The deny patterns also
-    ///         decide earlier, per name: a denied folder above either name is refused by its walk, and each final name, and
-    ///         the chain of folders still to be created, by the final-name rule of the reach, before any folder is created.
+    ///         did not ask to overwrite are <see cref="PathFault.Exists"/>.
     ///     </para>
     ///     <para>
     ///         Only then are missing destination folders created (before the first one is created, by the walk's
@@ -931,9 +916,9 @@ internal sealed class OutputWriter
             destination,
             createMissing: true,
             refuseReduced,
-            beforeCreate: (deepest, newNames) =>
+            beforeCreate: (deepest, _) =>
             {
-                decided = DecideMove(from, source, sourceGate, deepest, newNames, destination, destinationGate, destinationExists: false, overwrite);
+                decided = DecideMove(from, source, deepest, destination, destinationGate, destinationExists: false, overwrite);
                 return decided.Value.Decision;
             });
         if (!to.Decision.IsAllowed)
@@ -942,7 +927,7 @@ internal sealed class OutputWriter
         }
 
         // The destination's folder already existed: the destination name is read now and decided with the rest
-        decided ??= DecideMove(from, source, sourceGate, to.Folder!, [to.Name], destination, destinationGate, destinationExists: true, overwrite);
+        decided ??= DecideMove(from, source, to.Folder!, destination, destinationGate, destinationExists: true, overwrite);
         var verdict = decided.Value;
         if (!verdict.Decision.IsAllowed)
         {
@@ -997,17 +982,11 @@ internal sealed class OutputWriter
     private readonly record struct MoveVerdict(PathDecision Decision, ChildMetadata? Source, ChildMetadata? Destination, bool Replace);
 
     /// <summary>
-    ///     Takes every decision of a move after the walks: the name rules of both names, then the operation's own checks,
-    ///     then the seam of the scope's deny rules.
+    ///     Takes every decision of a move after the walks: the name rules of both names, then the operation's own checks.
     /// </summary>
     /// <param name="from">The reached source folder and name.</param>
     /// <param name="source">The source as the caller wrote it.</param>
-    /// <param name="sourceGate">The gate of the source (root and segments).</param>
     /// <param name="destinationFolder">The destination's folder, or the deepest existing folder on its way.</param>
-    /// <param name="destinationNames">
-    ///     The names below <paramref name="destinationFolder"/> that lead to the destination: the final name, or the
-    ///     folders still to be created and then the final name.
-    /// </param>
     /// <param name="destination">The destination as the caller wrote it.</param>
     /// <param name="destinationGate">The gate of the destination (root and segments).</param>
     /// <param name="destinationExists">
@@ -1020,9 +999,7 @@ internal sealed class OutputWriter
     private MoveVerdict DecideMove(
         ParentResult from,
         string source,
-        ReachGate sourceGate,
         FsHandle destinationFolder,
-        IReadOnlyList<string> destinationNames,
         string destination,
         ReachGate destinationGate,
         bool destinationExists,
@@ -1056,29 +1033,9 @@ internal sealed class OutputWriter
         }
 
         var own = CheckOwn(from, sourceEntry, destinationFolder, destinationEntry, overwrite, source, destination);
-        if (!own.IsAllowed)
-        {
-            return Refused(own);
-        }
-
-        var ends = new MoveEnds(
-            source,
-            destination,
-            sourceGate.Root,
-            sourceGate.Segments,
-            sourceEntry,
-            destinationGate.Root,
-            destinationGate.Segments,
-            destinationEntry,
-            overwrite,
-            from.Folder!,
-            from.Name,
-            destinationFolder,
-            destinationNames);
-        var seam = evaluator.CheckMoveEnds(ends);
-        return seam.IsAllowed
+        return own.IsAllowed
             ? new MoveVerdict(PathDecision.Allow(source), sourceEntry, destinationEntry, destinationEntry is not null)
-            : Refused(seam);
+            : Refused(own);
     }
 
     /// <summary>

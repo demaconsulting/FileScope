@@ -30,8 +30,8 @@ internal static class Vocabulary
     /// <summary>The named fixtures.</summary>
     public static readonly IReadOnlySet<string> Trees = new HashSet<string>
     {
-        "plain", "names", "mounts", "other-volume", "roots", "roots-hard", "roots-file-links", "deny", "deny-links", "deny-hard", "deny-hard-alias",
-        "invalid-injected", "invalid-disk", "deny-fat", "scope-nested-link-in",
+        "plain", "names", "mounts", "other-volume", "roots", "roots-hard", "roots-file-links",
+        "invalid-disk", "scope-nested-link-in",
         "scope-nested-link-out", "root-on-network", "file-root-only",
     };
 

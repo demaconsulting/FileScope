@@ -31,32 +31,17 @@ public sealed class ScopedListing : IReadOnlyList<ScopedEntry>
     /// <param name="finalPath">The real path of the opened folder.</param>
     /// <param name="reducedGuarantees">True when the listing ran with reduced guarantees.</param>
     /// <param name="entries">The entries in ordinal order of their names.</param>
-    /// <param name="diagnostics">One diagnostic for each entry the scope's deny patterns left out, in ordinal order of their names.</param>
     internal ScopedListing(
         string requestedPath,
         string finalPath,
         bool reducedGuarantees,
-        IReadOnlyList<ScopedEntry> entries,
-        IReadOnlyList<PathDiagnostic> diagnostics)
+        IReadOnlyList<ScopedEntry> entries)
     {
         RequestedPath = requestedPath;
         FinalPath = finalPath;
         ReducedGuarantees = reducedGuarantees;
         _entries = entries;
-        Diagnostics = diagnostics;
     }
-
-    /// <summary>
-    ///     Gets the diagnostics of the listing: one <see cref="PathDiagnosticKind.Refused"/> diagnostic with
-    ///     <see cref="PathFault.Denied"/> for each entry of the folder that the scope's deny patterns
-    ///     (<see cref="ScopeOptions.DenyPatterns"/>) left out of the listing; empty when nothing was left out.
-    /// </summary>
-    /// <remarks>
-    ///     A denied entry is reported rather than silently omitted, so a short listing is never mistaken for the whole
-    ///     folder (deterministic results). A diagnostic names the entry, so a host that must not disclose the names of
-    ///     denied entries must not forward the diagnostics. Sorted by the entry's name with ordinal comparison.
-    /// </remarks>
-    public IReadOnlyList<PathDiagnostic> Diagnostics { get; }
 
     /// <summary>
     ///     Gets the folder path as the caller wrote it.

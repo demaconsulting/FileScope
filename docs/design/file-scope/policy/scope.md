@@ -22,8 +22,8 @@ place where a contained scope fails closed (decision D5), as the approved design
 A scope owns a `RootSet`, an `AccessEvaluator`, a `PathWalker`, and an `OutputWriter` and a `TreeDeleter` over one
 `ParentWalker`; it is immutable after creation and thread-safe, and `Dispose` closes the held roots. The results are
 `ScopedFile` (stream, requested and final paths, length, `ReducedGuarantees`), `ScopedListing` (an
-`IReadOnlyList<ScopedEntry>` with the requested and final paths, `ReducedGuarantees`, and `Diagnostics`, the
-`Refused`/`Denied` diagnostics of entries the deny patterns left out), `ScopedEntry(FullPath, Name, Kind)`, and
+`IReadOnlyList<ScopedEntry>` with the requested and final paths and `ReducedGuarantees`), `ScopedEntry(FullPath, Name,
+Kind)`, and
 `ScopedEntryInfo(RequestedPath, FinalPath, Kind, Length, LastWriteTimeUtc, LinkCount)` with `ReducedGuarantees` and
 `FileId` (the public identity of the opened entry, the same for every hard link of a file; see *FileId*). `EntryKind` is
 the public kind enumeration of the Primitives subsystem.
@@ -65,13 +65,10 @@ public bool TryMove(string source, string destination, bool overwrite, out PathD
 **`Create(ScopeOptions)`** (and `Trusted(base)`, `Trusted()`, `Contained(base, roots, mode = Block)`, and the internal
 `Create(options, primitives, useKernelFastPath)` that tests use):
 
-1. Refuse null options, base, roots, or deny patterns (or a null pattern) with `ArgumentNullException`, and an undefined
+1. Refuse null options, base, or roots with `ArgumentNullException`, and an undefined
    link mode or durability with
-   `InvalidOption` (hints `use follow, within, or block` and `use durable or relaxed`). **Deny patterns (decision C17,
-   requirement `FileScope-Policy-Scope-DenyCreate`):** non-empty patterns in the follow mode are refused with
-   `InvalidOption` (hint: deny patterns apply only to the within and block modes, because they are anchored to the
-   roots), and the patterns are compiled with `DenyRules.Create` (invalid ones are `InvalidPattern`), both **before any
-   root is opened**, so a refusal leaks no handle. **`AllowHardLinks` and `AcceptReducedGuarantees` are ignored at the
+   `InvalidOption` (hints `use follow, within, or block` and `use durable or relaxed`). **`AllowHardLinks` and
+   `AcceptReducedGuarantees` are ignored at the
    follow mode**: there is nothing to decide (the trusted scope has no roots, no hard-link rule, and no classification
    of the file system), so they are not refused, and nothing is read from them.
 2. In a contained mode, require every `RaceSafe` operation of the primitives; without them throw `PathException` with
@@ -85,7 +82,7 @@ public bool TryMove(string source, string destination, bool overwrite, out PathD
    writes the real path, or the UNC form.
 4. In a contained mode without the opt-in, refuse the first root that is not local with `PathAccessException`
    (`NetworkRefused`, the root as given), closing every root first.
-5. Build the evaluator (hard links, read-only, the compiled deny rules) and the walker, and pass the options' durability
+5. Build the evaluator (hard links, read-only) and the walker, and pass the options' durability
    to the one `ParentWalker` that the `OutputWriter` and the `TreeDeleter` share (`Scope.Durability` reads it back).
 
 `Trusted()` is `Trusted(Environment.CurrentDirectory)`: the one place a command-line tool reads the working directory,
@@ -101,9 +98,7 @@ never marking a decision reduced. `Check` is lexical for a write exactly as for 
 `FileScope-Policy-Scope-WriteLinks`): it cannot see a link or a hard link at the name, so a link name that the write
 refuses at Block (or resolves at Within) and a hard-linked name that the write refuses without `AllowHardLinks` are
 `Allowed` by `Check`, and an allowed check is not a promise. The one write refusal it makes without I/O is the
-read-only rule (a read-only scope and a file root, `Denied`). It does not decide the scope's deny patterns either
-(requirement `FileScope-Policy-Scope-DenyCheck`): a denied path is found on the real path of the opened entry, which a
-lexical check cannot see, so an allowed check of a denied path is refused when the path is used.
+read-only rule (a read-only scope and a file root, `Denied`).
 
 **File roots** (FileScope issue 51; requirements `FileScope-Policy-Scope-FileRoots` and
 `FileScope-Policy-Scope-FileRootReadOnly`) - no operation adds a decision for a file root: a file root is a folder root
@@ -133,14 +128,9 @@ exactly as for a path, and the `Resource` owns the returned `ScopedFile`.
 **Listing** - `TryList` runs `TryOpen(folder, ReadFolder)`, lists the opened handle with `ListNames`, closes it, and
 decides the listing with `AccessEvaluator.CheckListing` of whether any entry is `OtherFileSystem` (a mount point
 classified from its metadata in a folder that records no entry types): a refusal (`NetworkRefused`) replaces the
-listing, and an allowed decision keeps its reduced marker. **Deny patterns (decision C17, requirement
-`FileScope-Policy-Scope-List`):** the folder itself was decided by the open (a denied folder is `Denied`), and each
-listed name is then matched as the folder's real path plus the name (`AccessEvaluator.DeniedListedNames`; an unknown
-real path denies every name, failing closed). A denied entry is left out of the entries and reported in
-`ScopedListing.Diagnostics`: one `PathDiagnostic` of kind `Refused` with `Fault = Denied` per entry, sorted by name with
-ordinal comparison, whose path is displayed as `WalkReport.Display` does for a glob (relative to the base with forward
-slashes, or the full path outside it). The entry is named, as in a glob diagnostic, so a host that must not disclose the
-names of denied entries must not forward the diagnostics. It then sorts the entries by ordinal name; each `FullPath`
+listing, and an allowed decision keeps its reduced marker. Every entry of the folder is listed: the listing applies no
+name policy (which names a tool may touch is the consumer's), and a name is returned as the file system stores it. It
+then sorts the entries by ordinal name; each `FullPath`
 continues the resolved folder path. Names and kinds come from the
 folder's own entries: a hard link is listed as `File`, and no metadata of the linked file is read.
 
@@ -194,8 +184,8 @@ scope with `Denied` (after the lexical decision, `CheckChange`) before any I/O a
 canonical order in the design's *Introduction*, copied into the Policy design's *Fault Precedence*): it follows the
 path's own text and position under the roots, which need no scope state, and comes before any walk, so a link on the way
 or at the name, or a hard-linked name, never changes it; `Check(path, ScopeAccess.Write)` decides these gates and
-nothing that needs a walk. After the gates the order is the walk (a link whose own name is denied is `Denied` there,
-before a link is refused), the final name (the Windows name rules, the deny patterns, a link at the name), the rules of
+nothing that needs a walk. After the gates the order is the walk, the final name (the name rules, a link at the name),
+the rules of
 the name's entry (a missing name, a link, a hard-linked file, the roots), and the operation's own checks. A
 write-through target is a root of this scope under a scope that is not read-only (rule G4). `TryWriteFile`,
 `TryWriteAllText` (UTF-8 without a byte-order mark), `TryCreateNew`, `TryCreateOrReplace`, `TryCreateFolder`, `TryMove`,
@@ -211,7 +201,7 @@ exception (`Exists` is a `PathException`; the link, root, and access refusals ar
 
 **Delete** (requirement `FileScope-Policy-Scope-Write`) - `TryDelete` runs `TryRemove`: `CheckChange`, then
 `OutputWriter.Delete(path, refuseReduced)`, which decides the name before it removes it (decision C14, rules G1 and G2):
-a link at `Block` is `LinkRefused`, naming it (`Denied` when its own name is denied, decided first), and a hard-linked
+a link at `Block` is `LinkRefused`, naming it, and a hard-linked
 name is `HardLinkRefused` unless `AllowHardLinks`, in
 the contained modes; a link at `Within` and `Follow` is removed, never its target.
 

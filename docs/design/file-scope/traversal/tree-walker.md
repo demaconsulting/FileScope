@@ -43,22 +43,20 @@ folder itself, or the full path when outside it).
 **Listing** - `ListNames` on the held handle; an operating-system error is `Unreadable`; `AccessEvaluator.CheckListing`
 decides a listing whose entry was classified on another file system (`Refused`/`NetworkRefused`, or allowed and marked
 reduced); the entries are sorted in ordinal order. An entry whose name has no normalized form (an unpaired surrogate or
-U+FFFE, issue 44) cannot be matched in normalization form C: it is neither selected nor entered, and without deny
-patterns it is passed over silently; with deny patterns no pattern can be proved not to match it, so it is reported
-`Refused` with `Denied` (`DenyRules.UnnormalizableHint`) and never opened (fail closed).
+U+FFFE, issue 44) cannot be matched in normalization form C: it is neither selected nor entered, and it is passed over
+silently (no diagnostic) and never opened. A glob applies no name policy; which names a tool may touch is the
+consumer's.
 
 **Folder entry** - `ListMatcher.Below(child, MaxDepth)` decides first, so an excluded or unreachable folder is never
 opened (`DepthLimited` is reported). Then `PathWalker.OpenChild(folder, root, requested, name, ReadFolder)`: a link
 status goes to the link handling; a refusal is reported (a missing name is skipped: it no longer exists); an allowed
 folder is entered. A folder on another mount than the listed folder is refused by the policy walker with
-`MountCrossing` (reported as `Refused`, never listed), so the walk needs no mount check of its own. A folder whose real
-path a deny pattern matches is refused by the same decision (`Refused` with `Denied`, never listed): the walker asks
-nothing of the deny rules itself.
+`MountCrossing` (reported as `Refused`, never listed), so the walk needs no mount check of its own.
 
 **File entry** - `ListMatcher.Decide(child)`; an unselected file only counts toward an exclusion. In the follow mode a
 selected file is matched from the listing. In the contained modes it is opened with `OpenChild(..., Facts)` and
-decided like a metadata query (hard links, removed names, locality, containment, deny patterns); a refusal is a
-`Refused` diagnostic (a denied file is `Refused` with `Denied` and never matched),
+decided like a metadata query (hard links, removed names, locality, containment); a refusal is a
+`Refused` diagnostic,
 an allowed regular file is matched with the decision's reduced flag, and a name swapped for a link goes to the link
 handling.
 

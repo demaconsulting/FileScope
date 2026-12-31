@@ -1286,7 +1286,7 @@ public class PosixPrimitivesTests
 
     /// <summary>
     ///     Validates that a name made of bytes that are not valid UTF-8 is listed as an unpaired surrogate (never as
-    ///     U+FFFD, which is another name), that no deny pattern can be matched against it (it has no normalized form), and
+    ///     U+FFFD, which is another name), that it has no normalized form to match a pattern against, and
     ///     that it is never sent back to the kernel under a substituted spelling: opening it is refused with InvalidName.
     ///     A listing that does not record entry types (every entry looked up by name) does not look it up either.
     /// </summary>
