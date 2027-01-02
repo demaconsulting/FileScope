@@ -148,6 +148,45 @@ public class ResourcesSubsystemTests
     }
 
     /// <summary>
+    ///     Validates that an overlay of memory over a scope whose base folder is on another volume than its files reads a
+    ///     rooted file through the scope (memory declines a rooted form), gives it a location that its own references
+    ///     resolve against, and reads the nested reference from where the file was found, not from the base folder. Skipped,
+    ///     with the reason, where the machine has no second volume.
+    /// </summary>
+    [Fact]
+    public void ResourcesSubsystem_ScopeBaseOnAnotherVolume_OverlayReadsTheFileAndItsNestedReferences()
+    {
+        // Arrange: chart.svg links ../../data/values.csv; a wrong file of that name lies next to the base folder
+        CrossVolume.Require();
+        using var tree = new TestTree();
+        tree.Write("docs/img/chart.svg", "svg: ../../data/values.csv");
+        tree.Write("data/values.csv", "disk-values");
+        var baseFolder = CrossVolume.CreateBaseFolder();
+        try
+        {
+            Directory.CreateDirectory(Path.Join(baseFolder, "data"));
+            File.WriteAllText(Path.Join(baseFolder, "data", "values.csv"), "WRONG");
+            using var scope = tree.OpenScope(LinkMode.Within, baseDirectory: baseFolder);
+            var resources = new MemoryResources().Add("unrelated.txt", "memory").Overlay(scope).Recording();
+
+            // Act
+            using var chart = resources.Open(tree.R("docs/img/chart.svg"));
+            var nested = resources.TryReadAllBytes("../../data/values.csv", chart.Location, 1024, out var values, out var decision);
+
+            // Assert
+            Assert.Equal(tree.R("docs/img/chart.svg"), chart.Identity);
+            Assert.Equal("chart.svg", chart.Location.Name);
+            Assert.True(nested, decision.ToString());
+            Assert.Equal("disk-values", Encoding.UTF8.GetString(values!));
+            Assert.Equal([tree.R("docs/img/chart.svg"), tree.R("data/values.csv")], resources.Accesses.Select(a => a.Identity!));
+        }
+        finally
+        {
+            Directory.Delete(baseFolder, recursive: true);
+        }
+    }
+
+    /// <summary>
     ///     Validates that an overlay, limits, a filter, recording, and a scope are safe to use from many threads at once and
     ///     return the right content with the right accounting.
     /// </summary>

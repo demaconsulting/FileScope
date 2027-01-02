@@ -922,6 +922,12 @@ support **ReferenceRefusals** at the subsystem level.
   directory is neither used nor changed.
 - **ReferenceRefusals**: the same two tests - through the scope, a reference above the roots is `OutsideRoots` and an
   `https` URL is `RemoteRefused`, and through memory a reference above the root is `Escapes`.
+- **ReadReferencedContent, another volume** (0.4.1, issue 71):
+  `FileScope_ReadReferencedContent_FromScopeOnAnotherVolume_ReadsAsAPathDoes` - scopes whose base folder is on another
+  volume than the files (a trusted scope, a within scope, and a block scope) resolve a rooted path: the follow mode
+  reads the file under and outside the root, the contained modes read the file under the root and refuse the other with
+  `OutsideRoots`, and the resolver and `TryOpenRead` give the same outcome for each. Skipped, with the reason, where the
+  machine has no second volume.
 - **ResourceLayering**: `FileScope_ReadReferencedContent_MemoryOverScope_UnsavedWinsAndContainmentHolds` - memory over a
   contained scope under limits: unsaved content wins over the saved file, a file that exists only on disk is still
   read, a hidden file reads as `NotFound`, and a reference above the roots is still `OutsideRoots`.

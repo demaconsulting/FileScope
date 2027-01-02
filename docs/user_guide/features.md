@@ -124,6 +124,12 @@ reference in the package's `api/` folder documents the members.
   hard-linked name needs `AllowHardLinks`, a root, a folder that holds a root, and the file of a file root are refused
   by identity, a folder never replaces and is never replaced, and a move between mounted file systems is
   `MountCrossing` and never copies
+- **FS-FEAT-045**: Reading a file on another volume (0.4.1): `Scope.TryOpen` reads a rooted reference on another volume
+  than the scope's base folder (on Windows, another drive) exactly as `TryOpenRead` reads the path: the `follow` mode
+  reads it, and the `within` and `block` modes only under a root, decided by identity and never by comparing path
+  text, with the faults of any other path (`OutsideRoots`, `LinkRefused`, `MountCrossing`) and never `Unsupported`; the
+  location of the resource is the path as written, anchored at its drive (`X:/docs/build.log`), so the references of
+  that file resolve next to it
 
 ## Planned, Not Yet Features
 

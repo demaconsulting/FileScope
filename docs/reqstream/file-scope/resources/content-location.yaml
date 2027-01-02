@@ -81,3 +81,23 @@ sections:
                   - ContentLocation_TryResolveInFolder_StartsFromTheLocation
                   - ContentLocation_TryResolve_NotLocalRelative_Refused
                   - ContentLocation_Resolve_BlankAfterNormalization_Refused
+
+              - id: FileScope-Resources-ContentLocation-Anchored
+                title: >-
+                  The ContentLocation unit shall represent the location of a file on another volume than the base
+                  folder of a scope as an anchored location that only a resolver can make: the resolved drive path with
+                  forward slashes, whose name, extension, and folder are those of the path (the folder chain ends at the
+                  drive root, which is its own folder), against whose folder a relative reference resolves to an
+                  anchored location and a '..' stops at the drive root, that compares by ordinal rules, and that Parse
+                  and TryParse still refuse with the Rooted fault, as they do every rooted path.
+                justification: |
+                  Decomposes FileScope-Resources-OtherVolume. A file on another drive has no path relative to the base
+                  folder, and the consumers of a resolver need a referrer, a name, and a key for it (issue 71); making
+                  the form resolver-only keeps the rule that no text written in a document can name a location outside
+                  the namespace of the resolver, and leaves the public API as it was.
+                tests:
+                  - ContentLocation_TryAnchor_DrivePaths_AreAnchoredOthersAreNot
+                  - ContentLocation_Anchored_Parts_EndAtTheDriveRoot
+                  - ContentLocation_Anchored_TryResolve_StaysOnTheDrive
+                  - ContentLocation_Anchored_NeverMadeFromText_RootedAndDriveFormsRefused
+                  - ContentLocation_Anchored_Equality_IsOrdinalOnThePath

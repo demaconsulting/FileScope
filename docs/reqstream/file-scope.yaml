@@ -1788,10 +1788,13 @@ sections:
           - FileScope-Resources-Location
           - FileScope-Resources-Identity
           - FileScope-Resources-ScopeReferences
+          - FileScope-Resources-OtherVolume
           - FileScope-Resources-MemoryContent
         tests:
           - FileScope_ReadReferencedContent_FromScope_ResolvedAgainstTheDocumentAndContained
           - FileScope_ReadReferencedContent_FromMemory_NoFileSystemNeeded
+          - "windows@FileScope_ReadReferencedContent_FromScopeOnAnotherVolume_ReadsAsAPathDoes"
+          - "ubuntu@FileScope_ReadReferencedContent_FromScopeOnAnotherVolume_ReadsAsAPathDoes"
 
       - id: FileScope-System-ReferenceRefusals
         title: >-

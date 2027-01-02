@@ -71,6 +71,32 @@ public partial class FileScopeTests
         AssertMatrixCells(SecurityMatrixRun.SecondVolumeCells);
 
     /// <summary>
+    ///     Validates the reads of the matrix with the base folder of the scope on another volume than the files (a second
+    ///     drive on Windows, a second mount on Linux), through every read entry point, <c>TryReadAllText</c>,
+    ///     <c>TryOpenRead</c>, and the resolver <c>TryOpen</c>: each gives the decision that the cell records for one
+    ///     volume, at every level, so the two entry points agree for every input of the matrix. Skipped, with the reason,
+    ///     where the machine has no second volume.
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrix_ReadCells_BaseOnAnotherVolume_GiveTheRecordedDecisionThroughEveryEntryPoint()
+    {
+        CrossVolume.Require();
+        AssertMatrixCells(SecurityMatrixRun.CrossVolumeCells, SecurityMatrixRun.ResultsAcross(Placement.BaseElsewhere));
+    }
+
+    /// <summary>
+    ///     Validates the reads of the matrix with the files and the roots named on another volume than the base folder of
+    ///     the scope, through every read entry point, at every level: the decision is the one the cell records for one
+    ///     volume. Skipped, with the reason, where a file cannot be named on a second volume (Windows drive letters only).
+    /// </summary>
+    [Fact]
+    public void FileScope_SecurityMatrix_ReadCells_FilesOnAnotherVolume_GiveTheRecordedDecisionThroughEveryEntryPoint()
+    {
+        CrossVolume.RequireSpelling();
+        AssertMatrixCells(SecurityMatrixRun.CrossVolumeCells, SecurityMatrixRun.ResultsAcross(Placement.FileElsewhere));
+    }
+
+    /// <summary>
     ///     Validates the cells that are not applicable at Follow: Follow has no roots, so a scope that is given a root at
     ///     Follow is refused as a configuration error, which is the reason every such cell states.
     /// </summary>
@@ -437,10 +463,17 @@ public partial class FileScopeTests
     ///     cells in the test output, and skips the fact only when no cell of the group could run on this machine.
     /// </summary>
     /// <param name="group">The group.</param>
-    private static void AssertMatrixCells(string group)
+    private static void AssertMatrixCells(string group) =>
+        AssertMatrixCells(group, SecurityMatrixRun.Results.Where(r => r.Group == group).ToList());
+
+    /// <summary>
+    ///     Reports the given cells of one group as <see cref="AssertMatrixCells(string)"/> does.
+    /// </summary>
+    /// <param name="group">The group, for the messages.</param>
+    /// <param name="cells">The cells.</param>
+    private static void AssertMatrixCells(string group, IReadOnlyList<CellResult> cells)
     {
         // Arrange
-        var cells = SecurityMatrixRun.Results.Where(r => r.Group == group).ToList();
         var failed = cells.Where(c => c.Status == CellStatus.Failed).ToList();
         var skipped = cells.Where(c => c.Status == CellStatus.Skipped).ToList();
         var executed = cells.Count - skipped.Count;

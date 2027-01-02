@@ -61,6 +61,9 @@ internal static class SecurityMatrixRun
     /// <summary>The group of cells that are not applicable at Follow.</summary>
     public const string NotApplicable = "not-applicable";
 
+    /// <summary>The group of the reads that run with the base folder and the files on different volumes.</summary>
+    public const string CrossVolumeCells = "cross-volume";
+
     /// <summary>The path of the matrix file next to the test assembly.</summary>
     private static readonly string MatrixPath = Path.Join(AppContext.BaseDirectory, "security-matrix.yaml");
 
@@ -69,6 +72,13 @@ internal static class SecurityMatrixRun
 
     /// <summary>The results of every cell, in the order of the file; computed once.</summary>
     private static readonly Lazy<IReadOnlyList<CellResult>> AllResults = new(RunAll);
+
+    /// <summary>The results of the reads across volumes, computed once for each placement.</summary>
+    private static readonly Dictionary<Placement, Lazy<IReadOnlyList<CellResult>>> AcrossResults = new()
+    {
+        [Placement.BaseElsewhere] = new(() => RunAcross(Placement.BaseElsewhere)),
+        [Placement.FileElsewhere] = new(() => RunAcross(Placement.FileElsewhere)),
+    };
 
     /// <summary>The answers of the machine to the conditions of the matrix, by condition.</summary>
     private static readonly Dictionary<string, Lazy<string?>> Machine = new()
@@ -100,6 +110,38 @@ internal static class SecurityMatrixRun
     public static IReadOnlyList<CellResult> Results => AllResults.Value;
 
     /// <summary>
+    ///     Gets the results of the reads of the matrix with the base folder and the files on different volumes: every cell
+    ///     that has a read scenario, at every level, through every read entry point (<c>TryReadAllText</c>,
+    ///     <c>TryOpenRead</c>, and the resolver <c>TryOpen</c>), against the decision that the cell records for one volume.
+    /// </summary>
+    /// <param name="placement">The placement: the base folder elsewhere, or the files elsewhere.</param>
+    /// <returns>The results, in the order of the file.</returns>
+    public static IReadOnlyList<CellResult> ResultsAcross(Placement placement) => AcrossResults[placement].Value;
+
+    /// <summary>
+    ///     Runs the reads of every cell with a placement across volumes.
+    /// </summary>
+    /// <param name="placement">The placement.</param>
+    /// <returns>The results.</returns>
+    private static List<CellResult> RunAcross(Placement placement)
+    {
+        var matrix = Matrix;
+        var results = new List<CellResult>();
+        foreach (var row in matrix.Rows)
+        {
+            for (var i = 0; i < matrix.Levels.Count; i++)
+            {
+                if (RunCell(matrix, row, i, placement) is { } result)
+                {
+                    results.Add(result);
+                }
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>
     ///     Runs every cell in the order of the file.
     /// </summary>
     /// <returns>The results.</returns>
@@ -111,7 +153,7 @@ internal static class SecurityMatrixRun
         {
             for (var i = 0; i < matrix.Levels.Count; i++)
             {
-                results.Add(RunCell(matrix, row, i));
+                results.Add(RunCell(matrix, row, i)!);
             }
         }
 
@@ -124,15 +166,31 @@ internal static class SecurityMatrixRun
     /// <param name="matrix">The matrix.</param>
     /// <param name="row">The row.</param>
     /// <param name="index">The index of the level.</param>
-    /// <returns>The result.</returns>
-    private static CellResult RunCell(Matrix matrix, MatrixRow row, int index)
+    /// <param name="placement">Where the base folder and the files lie, in volumes; the reads only run across volumes.</param>
+    /// <returns>The result, or <see langword="null"/> for a cell that has nothing to run across volumes.</returns>
+    private static CellResult? RunCell(Matrix matrix, MatrixRow row, int index, Placement placement = Placement.SameVolume)
     {
         var cell = Effective(row.Cells[index]);
         var words = row.Requires.Concat(cell.Requires).Distinct().ToList();
-        var group = GroupOf(cell, words);
+        var across = placement != Placement.SameVolume;
+        var group = across ? CrossVolumeCells : GroupOf(cell, words);
         if (cell.Kind == CellKind.NotApplicable)
         {
-            return RunNotApplicable(row, index, group, cell);
+            return across ? null : RunNotApplicable(row, index, group, cell);
+        }
+
+        // Across volumes only the reads run: the other operations have no reference form, and a scenario whose path is an
+        // extended-length prefix is a device path that the resolver refuses by design (see the NeverLocal requirement)
+        var level = Enum.Parse<LinkMode>(matrix.Levels[index], ignoreCase: true);
+        var scenario = row.Scenario.With(cell.As);
+        var scenarios = new[] { scenario }.Concat(row.Variants.Select(scenario.With)).ToList();
+        if (across)
+        {
+            scenarios = [.. scenarios.Where(s => s.Op == "read" && s.Path?.StartsWith(@"\\?\", StringComparison.Ordinal) != true)];
+            if (scenarios.Count == 0)
+            {
+                return null;
+            }
         }
 
         foreach (var word in words)
@@ -150,9 +208,6 @@ internal static class SecurityMatrixRun
                 : new CellResult(row, index, group, CellStatus.Skipped, $"{word}: {unmet}", null);
         }
 
-        var level = Enum.Parse<LinkMode>(matrix.Levels[index], ignoreCase: true);
-        var scenario = row.Scenario.With(cell.As);
-        var scenarios = new[] { scenario }.Concat(row.Variants.Select(scenario.With)).ToList();
         var mismatches = new List<string>();
         bool? refused = null;
         try
@@ -161,7 +216,15 @@ internal static class SecurityMatrixRun
             {
                 for (var form = 0; form < SecurityMatrixExecutor.Forms(scenarios[v].Op); form++)
                 {
-                    var observation = SecurityMatrixExecutor.Run(scenarios[v].With(null), level, row.Options, form);
+                    // The resolver takes the text of a reference, which is never an extended-length path (a device path,
+                    // refused by design with DeviceNamespace; see FileScope-Resources-ScopeResolution-NeverLocal): the
+                    // other read entry points take such a host path, and the matrix cell is theirs
+                    if (form == SecurityMatrixExecutor.ResolverForm && scenarios[v].Path?.StartsWith(@"\\?\", StringComparison.Ordinal) == true)
+                    {
+                        continue;
+                    }
+
+                    var observation = SecurityMatrixExecutor.Run(scenarios[v].With(null), level, row.Options, form, placement);
                     if (v == 0 && form == 0)
                     {
                         refused = observation.Config ? null : !observation.Allowed;
@@ -170,7 +233,7 @@ internal static class SecurityMatrixRun
                     var mismatch = Compare(cell, observation);
                     if (mismatch is not null)
                     {
-                        mismatches.Add($"{(v == 0 ? "scenario" : "variant " + v)}, form {form}: {mismatch}");
+                        mismatches.Add($"{(v == 0 ? "scenario" : "variant " + v)}, form {form}{(across ? ", " + placement : string.Empty)}: {mismatch}");
                     }
                 }
             }

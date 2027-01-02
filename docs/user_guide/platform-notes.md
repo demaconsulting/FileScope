@@ -21,6 +21,15 @@ they skip. The privilege rule is documented only.
 is under a root. A volume mounted inside a root is a junction-like mount point and is refused the same way (see
 *Concepts*, *Mount Boundaries*). Covered.
 
+**Drives.** A path on another drive than the base folder of a scope is read as any other path: the roots decide, by
+identity. `Scope.TryOpen` (the resource resolver) refused such a reference as `Unsupported` before 0.4.1 (issue 71); it
+now reads it and gives the resource an anchored `Location` such as `X:/docs/build.log` (see *Concepts*, *Referenced
+Content and Resolvers*). The tests use a second drive letter made with `subst` where the machine has no second
+volume, so they cover the comparison of drive roots but not a real volume. A drive that shows a folder (`subst`, a
+mapped folder) rather than a whole volume is another name for that folder: a contained scope whose root is named on
+the real drive refuses a file that is named through the mapped drive (`OutsideRoots`; it fails closed, and
+`TryOpenRead` does the same), so name the roots and the files on the same drive. Covered.
+
 **Writing through a link.** A write at a link name follows the link mode on every platform (see *Concepts*, *Writing to
 a Link*). A junction is a link to a folder, so a write at a junction name is refused in `block` and, in `within`, is
 refused as `NotRegularFile` (a folder) or `OutsideRoots`; a symbolic link to a file is the case that is replaced

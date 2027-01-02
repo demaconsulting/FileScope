@@ -61,7 +61,10 @@ of the referring location, so a document held only in memory as `docs/doc.md` re
 and the references inside what was opened resolve against the location where that was found. The location stays as the
 caller wrote it (never a link target), so nested references keep resolving against where the document was found, while
 the `Resource.Identity` is the real path on disk (or `memory:` and the location), so two spellings of one file are one
-resource for cycle detection.
+resource for cycle detection. A file on another volume than the base folder of a scope (Windows drives) has no path
+relative to the base folder, so its location is *anchored* at its drive (`X:/docs/a.md`, see *ContentLocation*): a
+consumer resolves references from it, keys a cache by it, and shows it as it does any location, and nothing is refused
+for the volume (release 0.4.1, issue 71; see the decision record in *ScopeResolution*).
 
 **Layering.** `Overlay` stacks resolvers: the top one answers first and a miss falls through. `Rooted` and `Escapes`
 fall through too, but only from a resolver that explicitly declares that it has no such namespace (memory, and a
@@ -82,7 +85,8 @@ resources only through it: `WithLimits`, `Filter`, `WithSearchFolders`, `WithCan
 
 - *Decisions on the opened handle are inherited from Scope.* `ScopeResolution` hands the mapped path to
   `Scope.TryOpenRead`, so roots, the link mode, the hard-link refusal, mounts, and network or unknown file systems are
-  decided on the opened handle exactly as for a path, and a link swapped after a check cannot redirect the read.
+  decided on the opened handle exactly as for a path, on whatever volume the file is, and a link swapped after a check
+  cannot redirect the read. The location that the resolver returns is never an input of those decisions.
 - *The classifier refuses before any I/O.* A remote, network, device, or stream reference never reaches a file API,
   an overlay refuses it in its first layer, and no layer below is called.
 - *Refusal is final across layers.* Only a miss, and `Rooted` or `Escapes` from a resolver that declares it has no such

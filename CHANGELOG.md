@@ -4,6 +4,47 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
+## 0.4.1 (unreleased)
+
+A bug-fix release. `Scope.TryOpen`, the entry point of the resource resolver, no longer refuses a rooted reference on
+another volume than the scope's base folder. The public API does not change and no `PathFault` value is added.
+
+### Fixes in 0.4.1
+
+- **`Scope.TryOpen` refused every rooted path on another volume than the base folder (issue 71).** On Windows a file on
+  another drive than the base folder was refused with `Unsupported` ("use a scope whose base folder is on the same
+  volume as the file") in every link mode, before the roots or the links were looked at, while `Scope.TryOpenRead`
+  read the same path. A consumer that resolves the includes and pictures of a document through `TryOpen` lost them
+  whenever its working folder was on another drive than the document (on a Windows build agent the checkout is on `D:`
+  and the temporary folder on `C:`); PrintMark reported PM0053 for an include and PM0024 for a picture, wrote the PDF
+  without them, and failed under `--strict`. The refusal was the documented behavior since 0.2.1 (issue 47) and came
+  from the location, not from a rule of access: a `Resource.Location` was only a path relative to the base folder, and a
+  file on another drive has none.
+  - **Access: the same as `TryOpenRead`, at every level.** The resolver makes no decision of its own. In the `follow`
+    mode the file is read. In the `within` and `block` modes it is read only under a root, decided by identity (never by
+    comparing path text) exactly as a path on the volume of the base folder; otherwise it gets the fault of that case
+    (`OutsideRoots`, `LinkRefused`, `HardLinkRefused`, `MountCrossing`), never `Unsupported`. Links on the way, in both
+    directions (base folder on either volume), are decided as on one volume.
+  - **Location: anchored at the drive.** The location of such a file is the resolved path as written, with forward
+    slashes and its drive (`X:/docs/build.log`), never a link target; the real path stays in `Resource.Identity`. It is
+    a working referrer: `Name` and `Extension` are the file's, `Folder` ends at the drive root (`X:/`), a relative
+    reference resolves next to the file and stays on the drive (a `..` stops at the root), and the result is decided by
+    the roots. It is unique per file, so a consumer may key a cache by it or pass it to `Path.GetFullPath`.
+    `ContentLocation.Parse` and `TryParse` still refuse a rooted path (`Rooted`), so text in a document can never name
+    an anchored location and a consumer that turns a location back into text gets a refusal, not a wrong file. A
+    consumer that displays the location as a source name shows the path as it was written.
+  - **Windows only.** On Linux and macOS a mount is a folder and every path has a location relative to the base folder,
+    so nothing is anchored and nothing changes there; the tests for a second mount guard that the entry points agree.
+  - **What did not change.** `TryOpen` still classifies the text of a reference and refuses what is never a reference to
+    a local file (a device path such as `\\?\C:\x`, a network path, a URL, a stream selector), which `TryOpenRead` takes
+    as host paths; this is the one difference between the entry points. A contained scope whose root is named on the
+    real drive still refuses a file that is named through a mapped drive (`subst`) as `OutsideRoots`, for `TryOpenRead`
+    too (it fails closed; not changed here).
+  - **Tests and evidence.** A second drive letter is made with `subst` where the machine has no second volume, so the
+    tests cover the comparison of drive roots, not a real second volume. The read cells of the security matrix run
+    through `TryReadAllText`, `TryOpenRead`, and `TryOpen`, with the base folder and the files on different volumes, at
+    every level.
+
 ## 0.4.0 (2026-12-31)
 
 A release that adds the shared file-access command-line helper `FileAccessCommandLine` (issue 60), changes how a

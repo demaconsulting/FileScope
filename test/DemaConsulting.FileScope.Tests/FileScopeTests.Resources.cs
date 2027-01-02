@@ -99,4 +99,43 @@ public partial class FileScopeTests
         Assert.False(outside);
         Assert.Equal(PathFault.OutsideRoots, outsideDecision.Fault);
     }
+
+    /// <summary>
+    ///     Validates reading through a scope whose base folder is on another volume than its files (a second drive on
+    ///     Windows, a second mount on Linux), with the public API only: a rooted reference is read in the follow mode,
+    ///     and in the contained modes only under a root, the same as <see cref="Scope.TryOpenRead"/> reads the path, and
+    ///     never refused as unsupported. Skipped, with the reason, where the machine has no second volume.
+    /// </summary>
+    [Fact]
+    public void FileScope_ReadReferencedContent_FromScopeOnAnotherVolume_ReadsAsAPathDoes()
+    {
+        // Arrange: the files are named by rooted paths, and the base folder of every scope is on the other volume
+        CrossVolume.Require();
+        using var tree = new TestTree();
+        tree.Write("docs/build.log", "the log");
+        var baseFolder = CrossVolume.CreateBaseFolder();
+        try
+        {
+            var inside = tree.R("docs/build.log");
+            var outside = tree.O("f.txt");
+            using var trusted = Scope.Trusted(baseFolder);
+            using var within = Scope.Contained(baseFolder, [tree.Root], LinkMode.Within);
+            using var block = Scope.Contained(baseFolder, [tree.Root], LinkMode.Block);
+
+            // Act
+            var outcomes = new[] { trusted, within, block }
+                .SelectMany(scope => new[] { inside, outside }.Select(path => (Resolver: scope.ResolverOutcome(path), Path: scope.StreamOutcome(path))))
+                .ToList();
+
+            // Assert: follow reads both; a contained scope reads the file under the root and refuses the other
+            Assert.All(outcomes, o => Assert.Equal(o.Path, o.Resolver));
+            Assert.Equal(
+                ["read:the log", "read:" + TestTree.Secret, "read:the log", "refused:OutsideRoots", "read:the log", "refused:OutsideRoots"],
+                outcomes.Select(o => o.Resolver));
+        }
+        finally
+        {
+            Directory.Delete(baseFolder, recursive: true);
+        }
+    }
 }

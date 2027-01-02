@@ -352,6 +352,10 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   points to the command-line contract (*Command-Line Contract*). The write, `Delete`, root, and link rules leave the
   follow level unchanged; name validation and glob patterns apply at every level. See *Behavior changes in
   0.4.0* above and `CHANGELOG.md`.
+- **0.4.1 (unreleased, bug fix)**: no public API change and no new `PathFault` value. `Scope.TryOpen` no longer refuses
+  a rooted reference on another volume than the base folder with `Unsupported` (issue 71): it is decided exactly as
+  `TryOpenRead` decides the path, and the `Resource.Location` of such a file (Windows drives) is anchored at its drive
+  (`X:/docs/build.log`). See `CHANGELOG.md`.
 
 `CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, 0.2.1, 0.3.0, and 0.4.0
 content; the generated build notes of each release list its changes in detail.

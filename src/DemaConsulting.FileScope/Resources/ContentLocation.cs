@@ -18,9 +18,28 @@ namespace DemaConsulting.FileScope;
 ///         one file on a case-insensitive disk are two locations with one <see cref="Resource.Identity"/>. The default
 ///         value is the root. The type is immutable and thread-safe.
 ///     </para>
+///     <para>
+///         <b>A file on another volume than the base folder.</b> On Windows a file on another drive than the base folder
+///         of a <see cref="Scope"/> has no path relative to it, so the location a scope gives it
+///         (<see cref="Resource.Location"/>) is <i>anchored</i>: its <see cref="Path"/> is the resolved path as the caller
+///         wrote it, with '/' separators and a drive (<c>X:/docs/build.log</c>), and it is never a link target. An anchored
+///         location behaves as a location in every way that a consumer uses one: <see cref="Name"/>,
+///         <see cref="Extension"/>, and <see cref="Folder"/> are those of the path, <see cref="TryResolve"/> resolves a
+///         relative reference against the folder of the file (a '..' cannot go above the drive), the resolver opens the
+///         result by its path, and it is never <see cref="IsRoot"/> or <see cref="IsEscaping"/>. Only a resolver makes
+///         one: <see cref="TryParse"/> and <see cref="Parse"/> still refuse a rooted path, so text that a document wrote
+///         can never name an anchored location, and a consumer that turns a location back into text with
+///         <see cref="Parse"/> gets the <see cref="PathFault.Rooted"/> refusal instead of a wrong file. The path of an
+///         anchored location is the name of the file as it was written, so a consumer that shows it shows no more than the
+///         caller wrote; the real path stays in <see cref="Resource.Identity"/>. On Linux and macOS every path has a
+///         location relative to the base folder (a mount is a folder), so no location is anchored there.
+///     </para>
 /// </remarks>
 public readonly struct ContentLocation : IEquatable<ContentLocation>
 {
+    /// <summary>The length of the drive anchor of an anchored location, <c>X:/</c>.</summary>
+    private const int AnchorLength = 3;
+
     /// <summary>The normalized path; null for the default value, which is the root.</summary>
     private readonly string? _path;
 
@@ -70,12 +89,30 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
     }
 
     /// <summary>
-    ///     Gets the folder that contains this location: the root for a top-level name.
+    ///     Gets a value indicating whether this location is anchored: the path of a file on another volume than the base
+    ///     folder, written with its drive (<c>X:/docs/a.md</c>); see the remarks of the type.
+    /// </summary>
+    /// <remarks>
+    ///     Unambiguous, because a relative path never holds a ':' (the classifier refuses it as an alternate data stream),
+    ///     so no normalized relative location can look like a drive.
+    /// </remarks>
+    internal bool IsAnchored => Path.Length >= AnchorLength && char.IsAsciiLetter(Path[0]) && Path[1] == ':' && Path[2] == '/';
+
+    /// <summary>
+    ///     Gets the folder that contains this location: the root for a top-level name; for an anchored location the drive
+    ///     root is the top.
     /// </summary>
     public ContentLocation Folder
     {
         get
         {
+            // The top of an anchored location is its drive root ('X:/'), which is its own parent, as on the disk
+            if (IsAnchored)
+            {
+                var last = Path.LastIndexOf('/');
+                return new ContentLocation(Path[..(last < AnchorLength ? AnchorLength : last)]);
+            }
+
             // The parent of '..' is one more '..'; every other name is removed from the end
             if (Name == "..")
             {
@@ -179,15 +216,41 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
             return false;
         }
 
-        var normalized = Normalize(Path.Length == 0 ? text : Path + "/" + text);
+        // An anchored location stays on its drive: only the part after the drive is normalized, and a '..' stops at the
+        // drive root as it does on the disk
+        var anchor = IsAnchored ? Path[..AnchorLength] : string.Empty;
+        var inside = anchor.Length == 0 ? Path : Path[AnchorLength..];
+        var normalized = Normalize(inside.Length == 0 ? text : inside + "/" + text, keepParents: anchor.Length == 0);
         if (IsBlank(normalized))
         {
             decision = PathDecision.Refuse(PathFault.InvalidName, reference, "name a file");
             return false;
         }
 
-        target = new ContentLocation(normalized);
+        target = new ContentLocation(anchor + normalized);
         decision = PathDecision.Allow(reference);
+        return true;
+    }
+
+    /// <summary>
+    ///     Makes the anchored location of a resolved path on a drive, for a file on another volume than the base folder of
+    ///     a scope.
+    /// </summary>
+    /// <param name="fullPath">The fully qualified path as the scope resolved it, for example <c>X:\docs\a.md</c>.</param>
+    /// <param name="location">The anchored location when the path is a drive path; otherwise the root.</param>
+    /// <returns>True when the path is a drive path, whose location is the path with '/' separators.</returns>
+    internal static bool TryAnchor(string fullPath, out ContentLocation location)
+    {
+        location = Root;
+        var text = fullPath.Replace('\\', '/');
+
+        // Only a drive path can be anchored, and a second ':' would be a stream selector, which no location may hold
+        if (text.Length < AnchorLength || !char.IsAsciiLetter(text[0]) || text[1] != ':' || text[2] != '/' || text.IndexOf(':', 2) >= 0)
+        {
+            return false;
+        }
+
+        location = new ContentLocation(text[..AnchorLength] + Normalize(text[AnchorLength..], keepParents: false));
         return true;
     }
 
@@ -237,8 +300,9 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
     ///     Normalizes path text lexically: separators, '.', empty segments, and collapsible '..' segments.
     /// </summary>
     /// <param name="text">The relative text.</param>
-    /// <returns>The normalized path; leading '..' segments are kept.</returns>
-    private static string Normalize(string text)
+    /// <param name="keepParents">True to keep the leading '..' segments; false to drop them (the top is a drive root).</param>
+    /// <returns>The normalized path.</returns>
+    private static string Normalize(string text, bool keepParents = true)
     {
         var stack = new List<string>();
         foreach (var segment in text.Replace('\\', '/').Split('/'))
@@ -256,7 +320,7 @@ public readonly struct ContentLocation : IEquatable<ContentLocation>
             {
                 stack.RemoveAt(stack.Count - 1);
             }
-            else
+            else if (keepParents)
             {
                 stack.Add("..");
             }

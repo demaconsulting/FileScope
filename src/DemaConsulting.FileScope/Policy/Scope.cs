@@ -401,9 +401,10 @@ public sealed class Scope : IDisposable, IResourceResolver
     ///         referrer <c>docs/doc.md</c> means <c>BaseDirectory/docs/doc.md</c>, whether or not that file exists. A
     ///         reference that leaves the base folder with '..' is allowed in the follow mode and refused with
     ///         <see cref="PathFault.OutsideRoots"/> in the within and block modes. A rooted reference ('/x', 'C:\x', a
-    ///         local 'file:' URI) ignores the referrer: the follow mode allows it, a contained scope only under a root, and
-    ///         one on another volume than the base folder is refused with <see cref="PathFault.Unsupported"/>, because it
-    ///         has no location relative to it.
+    ///         local 'file:' URI) ignores the referrer and is decided exactly as the same path of <see cref="TryOpenRead"/>:
+    ///         the follow mode allows it and a contained scope only under a root, by identity, whatever volume it is on. A
+    ///         file on another volume than the base folder (on Windows, another drive) has no location relative to the base
+    ///         folder, so its <see cref="Resource.Location"/> is anchored at its drive (see <see cref="ContentLocation"/>).
     ///     </para>
     ///     <para>
     ///         The file is then opened exactly as by <see cref="TryOpenRead"/>, so every decision (roots, link mode, hard
