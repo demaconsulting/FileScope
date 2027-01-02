@@ -42,7 +42,8 @@ public sealed class Resource : IDisposable
 
     /// <summary>
     ///     Gets where the resource was found: the referrer for its own references, resolved lexically as the caller wrote it
-    ///     (never a link target).
+    ///     (never a link target). For a file on another volume than the base folder of a <see cref="Scope"/> it is anchored
+    ///     at its drive, for example <c>X:/docs/a.md</c> (see <see cref="ContentLocation"/>).
     /// </summary>
     public ContentLocation Location { get; }
 

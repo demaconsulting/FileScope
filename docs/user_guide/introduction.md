@@ -12,25 +12,26 @@ temporary workspace.
 matches globs, applies the access policy, and reads and writes the file system through a handle-based operating-system
 layer](architecture.svg)
 
-> **Status: stable, 0.4.0 (2026-12-31).** The public API is frozen in the shipped baseline, which the first stable
+> **Status: stable, 0.4.1 (2027-01-01).** The public API is frozen in the shipped baseline, which the first stable
 > release, 0.1.0 (2026-12-15), started; a release adds to it only when it introduces public members (the 0.2.0
-> additions, the resource resolver of 0.2.1, and the 0.4.0 additions are in it; the behavior-only 0.3.0 added none), so
-> the frozen public API is now the 0.4.0 API, and the Changelog lists what each release contains. A package that depends
-> on FileScope can ship stable versions (see *Release Status and the Path to a Stable Version*). This guide describes
-> the behavior and API decided on 2026-12-04. The path API (`FsPath`, `PathIdentity`, `FileId`, `PortableName`, and the
-> error types `PathFault`, `PathException`, `PathAccessException`, and `PathDecision`), the scope API (`Scope`,
-> `ScopeOptions`, `LinkMode`, `Durability`, and the results `ScopedFile`, `ScopedListing`, `ScopedEntry`, and
-> `ScopedEntryInfo`) for reading, listing, metadata, real paths, file identity, writing (atomic and streaming),
-> exclusive creation, and deletion (single entries, empty folders, inspected files, stale temporary files, and trees),
-> `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and `Scope.Glob` with `GlobResult`,
-> `GlobMatch`, and `PathDiagnostic`), and the resource resolver (`IResourceResolver`, `Scope.TryOpen`,
-> `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of `ResourceResolverExtensions`), and the
-> command-line helper (`FileAccessCommandLine`, 0.4.0), `Scope.CreateFolder`, and `Scope.Move` (0.4.0) are available and
-> frozen. **Planned and not available in the current API**: in-place rewriting with change detection
-> (`Scope.ReplaceInPlace`), `ConfigLocator`, and `VariableExpander`. Code samples that use them are marked as planned
-> and must not be relied on. Because `ReplaceInPlace` does not exist, FileScope does not detect a file that changes
-> between a tool's read and its write (see *Residual Risks* in the threat model, R22). A root is the whole grant:
-> FileScope does one thing, safe file access, and name-level policy such as excluding `.git` belongs to the consumer.
+> additions, the resource resolver of 0.2.1, and the 0.4.0 additions are in it; the behavior-only 0.3.0 and the 0.4.1
+> bug fix added none), so the frozen public API is still the 0.4.0 API, and the Changelog lists what each release
+> contains. A package that depends on FileScope can ship stable versions (see *Release Status and the Path to a Stable
+> Version*). This guide describes the behavior and API decided on 2026-12-04. The path API (`FsPath`, `PathIdentity`,
+> `FileId`, `PortableName`, and the error types `PathFault`, `PathException`, `PathAccessException`, and
+> `PathDecision`), the scope API (`Scope`, `ScopeOptions`, `LinkMode`, `Durability`, and the results `ScopedFile`,
+> `ScopedListing`, `ScopedEntry`, and `ScopedEntryInfo`) for reading, listing, metadata, real paths, file identity,
+> writing (atomic and streaming), exclusive creation, and deletion (single entries, empty folders, inspected files,
+> stale temporary files, and trees), `ScratchDirectory`, the glob API (`GlobPattern`, `PatternList`, `GlobOptions`, and
+> `Scope.Glob` with `GlobResult`, `GlobMatch`, and `PathDiagnostic`), and the resource resolver (`IResourceResolver`,
+> `Scope.TryOpen`, `ContentLocation`, `Resource`, `MemoryResources`, and the decorators of
+> `ResourceResolverExtensions`), and the command-line helper (`FileAccessCommandLine`, 0.4.0), `Scope.CreateFolder`, and
+> `Scope.Move` (0.4.0) are available and frozen. **Planned and not available in the current API**: in-place rewriting
+> with change detection (`Scope.ReplaceInPlace`), `ConfigLocator`, and `VariableExpander`. Code samples that use them
+> are marked as planned and must not be relied on. Because `ReplaceInPlace` does not exist, FileScope does not detect a
+> file that changes between a tool's read and its write (see *Residual Risks* in the threat model, R22). A root is the
+> whole grant: FileScope does one thing, safe file access, and name-level policy such as excluding `.git` belongs to the
+> consumer.
 
 ## Purpose
 

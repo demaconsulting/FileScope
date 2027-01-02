@@ -730,6 +730,7 @@ reviews:
       - "docs/verification/file-scope/resources/scope-resolution.md"  # unit verification
       - "src/DemaConsulting.FileScope/Resources/ScopeResolution.cs"  # unit source
       - "test/DemaConsulting.FileScope.Tests/Resources/ScopeResolutionTests.cs"  # unit tests
+      - "test/DemaConsulting.FileScope.Tests/Resources/ScopeResolutionVolumeTests.cs"  # unit tests (another volume)
 
   # FileScope-TestSupport Review (local test support in the test project)
   - id: FileScope-TestSupport

@@ -29,14 +29,22 @@ changes and improvements included in this release.
 ## Release Status
 
 FileScope `0.1.0` (2026-12-15) was the first stable release; the versions before it, `0.1.0-beta.N`, were prereleases,
-and the releases after it, starting with `0.2.0` (2026-12-19), are stable; the current one is `0.4.0` (2026-12-31). A
-release that introduces public members adds them to the shipped baseline (a behavior-only release, such as 0.3.0, adds
-none), so the frozen public API of `0.4.0` is the 0.3.0 surface plus the 0.4.0 additions (`FileAccessCommandLine`,
-`Scope.CreateFolder`, `Scope.TryCreateFolder`, `Scope.Move`, and `Scope.TryMove`). Because FileScope is stable, a tool
-or library that depends on it is not blocked from stable versions by NuGet's prerelease-dependency rule (`NU5104`). The
-FileScope User Guide chapter *Release Status and the Path to a Stable Version* records the criteria that were met for
-the stable release. The checked-in `CHANGELOG.md` is the curated, user-facing record of each release (the API policy,
-platform support, known limitations, and adopter evidence); this report is the generated list of changes.
+and the releases after it, starting with `0.2.0` (2026-12-19), are stable; the current one is `0.4.1` (2027-01-01). A
+release that introduces public members adds them to the shipped baseline (a behavior-only release, such as 0.3.0 or the
+0.4.1 bug fix, adds none), so the frozen public API of `0.4.1` is that of `0.4.0`: the 0.3.0 surface plus the 0.4.0
+additions (`FileAccessCommandLine`, `Scope.CreateFolder`, `Scope.TryCreateFolder`, `Scope.Move`, and `Scope.TryMove`).
+Because FileScope is stable, a tool or library that depends on it is not blocked from stable versions by NuGet's
+prerelease-dependency rule (`NU5104`). The FileScope User Guide chapter *Release Status and the Path to a Stable
+Version* records the criteria that were met for the stable release. The checked-in `CHANGELOG.md` is the curated,
+user-facing record of each release (the API policy, platform support, known limitations, and adopter evidence); this
+report is the generated list of changes.
+
+## Behavior Changes in 0.4.1
+
+Release 0.4.1 (2027-01-01) is a bug fix with no public API change: `Scope.TryOpen` reads a rooted reference on another
+volume than the scope's base folder, decided exactly as `Scope.TryOpenRead` decides the path (issue 71), and the
+`Resource.Location` of such a file is anchored at its drive. The consumer-facing description is in the section *0.4.1*
+of `CHANGELOG.md`.
 
 ## Behavior Changes in 0.4.0
 

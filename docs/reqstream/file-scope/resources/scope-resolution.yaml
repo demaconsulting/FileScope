@@ -105,6 +105,58 @@ sections:
                   - ScopeResolution_TryOpen_ConcurrentSwapAndHardLinkFlip_NeverReadsOutside
                   - "windows@ScopeResolution_TryOpen_JunctionToggle_Windows_NeverReadsOutside"
 
+              - id: FileScope-Resources-ScopeResolution-OtherVolume
+                title: >-
+                  The ScopeResolution unit shall resolve a rooted reference to a file on another volume than the base
+                  folder of the scope exactly as Scope.TryOpenRead reads the same path, in every link mode: read in
+                  the follow mode, and in the within and block modes allowed only under a root, decided by identity and
+                  never by comparing the text of paths, with the OutsideRoots, LinkRefused, and MountCrossing faults
+                  that the same file on the volume of the base folder gets, and never with the Unsupported fault, in
+                  both directions (base folder on either volume), with a link on the way, and with the same decision
+                  through every read entry point of the scope.
+                justification: |
+                  Decomposes FileScope-Resources-OtherVolume. Before 0.4.1 the resolver refused every such reference with
+                  Unsupported before the roots or the links were looked at, although the scope reads the file (issue 71);
+                  a build whose working folder is on another drive than its document lost every include and picture. The
+                  refusal decided nothing about safety: the scope decides, on the opened handle, and the resolver must
+                  add no decision of its own.
+                tests:
+                  - "windows@ScopeResolution_TryOpen_OtherVolumeFollow_ReadsAsTryOpenReadDoes"
+                  - "ubuntu@ScopeResolution_TryOpen_OtherVolumeFollow_ReadsAsTryOpenReadDoes"
+                  - "windows@ScopeResolution_TryOpen_OtherVolumeUnderARoot_Allowed"
+                  - "ubuntu@ScopeResolution_TryOpen_OtherVolumeUnderARoot_Allowed"
+                  - "windows@ScopeResolution_TryOpen_OtherVolumeOutsideTheRoots_OutsideRootsNeverUnsupported"
+                  - "ubuntu@ScopeResolution_TryOpen_OtherVolumeOutsideTheRoots_OutsideRootsNeverUnsupported"
+                  - "windows@ScopeResolution_TryOpen_OtherVolumeThroughALink_FollowedOrRefusedAsOnOneVolume"
+                  - "ubuntu@ScopeResolution_TryOpen_OtherVolumeThroughALink_FollowedOrRefusedAsOnOneVolume"
+                  - "windows@ScopeResolution_TryOpen_OtherVolumeMountInsideARoot_MountCrossingWhereTheRulesSay"
+                  - "ubuntu@ScopeResolution_TryOpen_OtherVolumeMountInsideARoot_MountCrossingWhereTheRulesSay"
+                  - "windows@ScopeResolution_TryOpen_RootAndFileSpelledOnDifferentDrives_DecidedByIdentity"
+                  - "windows@FileScope_SecurityMatrix_ReadCells_BaseOnAnotherVolume_GiveTheRecordedDecisionThroughEveryEntryPoint"
+                  - "ubuntu@FileScope_SecurityMatrix_ReadCells_BaseOnAnotherVolume_GiveTheRecordedDecisionThroughEveryEntryPoint"
+                  - "windows@FileScope_SecurityMatrix_ReadCells_FilesOnAnotherVolume_GiveTheRecordedDecisionThroughEveryEntryPoint"
+
+              - id: FileScope-Resources-ScopeResolution-OtherVolumeLocation
+                title: >-
+                  The ScopeResolution unit shall give a file on another volume than the base folder of the scope a
+                  location that is a usable referrer: the resolved path as the caller wrote it, anchored at its drive
+                  with forward slashes and never a link target, so that the name, the extension, and the folder are
+                  those of the file, a relative reference of the file resolves next to it (and a '..' stops at the drive
+                  root), the result is decided by the roots as any other reference, and the real path stays in the
+                  identity; and shall leave the location of a file on the volume of the base folder relative to it.
+                justification: |
+                  Decomposes FileScope-Resources-OtherVolume. The location is the referrer of the references the file
+                  makes and a key and a name for its consumers (PrintMark, CanvasNet): the root or the bare file name
+                  would resolve a nested reference against the base folder, collide for two files of one name, and
+                  break a consumer that turns a location into a full path. The public API is unchanged.
+                tests:
+                  - "windows@ScopeResolution_TryOpen_OtherVolume_LocationIsTheAnchoredPathOnWindows"
+                  - "ubuntu@ScopeResolution_TryOpen_OtherVolume_LocationIsTheAnchoredPathOnWindows"
+                  - "windows@ScopeResolution_TryOpen_OtherVolume_NestedReferencesResolveNextToTheFile"
+                  - "ubuntu@ScopeResolution_TryOpen_OtherVolume_NestedReferencesResolveNextToTheFile"
+                  - "windows@ScopeResolution_TryOpen_OtherVolume_ParentSegmentsStopAtTheDriveRoot"
+                  - "windows@ScopeResolution_TryOpen_OtherVolumeNestedReference_DecidedByTheRoots"
+
               - id: FileScope-Resources-ScopeResolution-RegularFiles
                 title: >-
                   The ScopeResolution unit shall refuse a reference that names a folder, or the root, with the

@@ -70,6 +70,14 @@ contained scope, and the appended fault numbers are unchanged.
 - `ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope` - a reference above the base folder is
   refused with `OutsideRoots` through every decorator.
 
+**FileScope-Resources-OtherVolume**:
+
+- `ResourcesSubsystem_ScopeBaseOnAnotherVolume_OverlayReadsTheFileAndItsNestedReferences` - memory over a within-mode
+  scope whose base folder is on another volume than its files: a rooted file is read through the scope (memory declines
+  a rooted form), and the reference `../../data/values.csv` from its location reads the file beside it, never the file
+  of that name next to the base folder; the recorded identities are the real paths. Skipped, with the reason, where the
+  machine has no second volume (Windows: a `subst` drive; Linux: `/dev/shm`; see *ScopeResolution*).
+
 **FileScope-Resources-ScopeReferences**:
 
 - `ResourcesSubsystem_OverlayMemoryOverScope_NestedReferencesResolveFromWhereFound` - a contained scope opens the

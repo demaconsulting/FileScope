@@ -45,7 +45,9 @@ internal static class ScopeResolution
         if (kind == ReferenceKind.Relative)
         {
             // A relative reference resolves lexically against the referrer's folder and is handed to the scope relative
-            // to its base folder, exactly as a relative path of TryOpenRead; no process working directory is read
+            // to its base folder, exactly as a relative path of TryOpenRead; no process working directory is read. A
+            // referrer that is anchored (a file on another volume) gives a drive path, which the scope reads as it reads
+            // any rooted path
             if (!referrer.TryResolve(reference, out location, out decision))
             {
                 return false;
@@ -69,13 +71,23 @@ internal static class ScopeResolution
     }
 
     /// <summary>
-    ///     Maps a rooted reference to the scope path and to its location relative to the scope's base folder.
+    ///     Maps a rooted reference to the scope path and to its location: relative to the scope's base folder, or anchored
+    ///     at its drive when the file is on another volume.
     /// </summary>
+    /// <remarks>
+    ///     The location is the referrer of the references that the file makes, so it must name where the file was found in a
+    ///     way that a relative reference can be resolved against (<see cref="ContentLocation.TryResolve"/>) and that a
+    ///     consumer can show and use as a key. A path on the same volume as the base folder is relative to it, as the
+    ///     relative paths of the scope are. A path on another volume has no relative form, but the scope reads it exactly
+    ///     as it reads the same path from <see cref="Scope.TryOpenRead"/> (the roots, links, and mounts decide, by
+    ///     identity), so the only thing missing is a location: it is the resolved path itself, anchored at its drive (see
+    ///     <see cref="ContentLocation"/>). No decision is made here.
+    /// </remarks>
     /// <param name="scope">The scope that decides.</param>
     /// <param name="reference">The reference as written.</param>
     /// <param name="text">The rooted local path from the classifier.</param>
     /// <param name="scopePath">The path to hand to the scope.</param>
-    /// <param name="location">The location relative to the scope's base folder.</param>
+    /// <param name="location">The location relative to the scope's base folder, or the anchored location.</param>
     /// <param name="decision">The refusal when the reference cannot be mapped.</param>
     /// <returns>True when the reference could be mapped.</returns>
     private static bool TryLocateRooted(Scope scope, string reference, string text, out string scopePath, out ContentLocation location, out PathDecision decision)
@@ -83,10 +95,12 @@ internal static class ScopeResolution
         // A rooted reference ignores the referrer; the scope's roots decide whether it is allowed at all
         scopePath = text;
         location = ContentLocation.Root;
+        string full;
         string relative;
         try
         {
-            relative = System.IO.Path.GetRelativePath(scope.BaseDirectory, scope.Resolve(text));
+            full = scope.Resolve(text);
+            relative = System.IO.Path.GetRelativePath(scope.BaseDirectory, full);
         }
         catch (PathException ex)
         {
@@ -94,11 +108,18 @@ internal static class ScopeResolution
             return false;
         }
 
-        // Another volume than the base folder cannot be expressed as a location relative to it
+        // Another volume than the base folder has no relative form: the location is the resolved path, anchored at its
+        // drive, and the scope decides on the file as for any other path
         if (System.IO.Path.IsPathRooted(relative))
         {
-            decision = PathDecision.Refuse(PathFault.Unsupported, reference, "use a scope whose base folder is on the same volume as the file");
-            return false;
+            if (!ContentLocation.TryAnchor(full, out location))
+            {
+                decision = PathDecision.Refuse(PathFault.Unsupported, reference, "use a scope whose base folder is on the same volume as the file");
+                return false;
+            }
+
+            decision = PathDecision.Allow(reference);
+            return true;
         }
 
         if (!ContentLocation.TryParse(relative, out location, out decision))

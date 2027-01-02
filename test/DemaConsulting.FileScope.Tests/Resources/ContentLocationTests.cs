@@ -268,4 +268,158 @@ public class ContentLocationTests
         Assert.Equal(ContentLocation.Root, target);
         Assert.Equal(fault, decision.Fault);
     }
+
+    /// <summary>
+    ///     Validates that the resolver can anchor the resolved path of a file on a drive, with '/' separators, a normalized
+    ///     path after the drive, and the drive kept as written, and that no other text is anchored.
+    /// </summary>
+    /// <param name="fullPath">The resolved path.</param>
+    /// <param name="expected">The expected anchored path, or null when the text cannot be anchored.</param>
+    [Theory]
+    [InlineData(@"X:\docs\build.log", "X:/docs/build.log")]
+    [InlineData("x:/docs//a/./b/../build.log", "x:/docs/a/build.log")]
+    [InlineData(@"C:\", "C:/")]
+    [InlineData(@"C:\..\..\a.txt", "C:/a.txt")]
+    [InlineData(@"C:\a b\c d.txt", "C:/a b/c d.txt")]
+    [InlineData(@"C:a.txt", null)]
+    [InlineData("/a.txt", null)]
+    [InlineData("a.txt", null)]
+    [InlineData(@"\\srv\s\a.txt", null)]
+    [InlineData(@"C:\a.txt:stream", null)]
+    [InlineData("", null)]
+    public void ContentLocation_TryAnchor_DrivePaths_AreAnchoredOthersAreNot(string fullPath, string? expected)
+    {
+        // Arrange / Act
+        var anchored = ContentLocation.TryAnchor(fullPath, out var location);
+
+        // Assert
+        Assert.Equal(expected is not null, anchored);
+        Assert.Equal(expected ?? string.Empty, location.Path);
+        Assert.Equal(expected is not null, location.IsAnchored);
+        Assert.Equal(expected is null, location.IsRoot);
+        Assert.False(location.IsEscaping);
+    }
+
+    /// <summary>
+    ///     Validates the parts of an anchored location: the name, the extension, and the folder chain that ends at the
+    ///     drive root, which is its own parent (never the root of the namespace).
+    /// </summary>
+    [Fact]
+    public void ContentLocation_Anchored_Parts_EndAtTheDriveRoot()
+    {
+        // Arrange
+        Assert.True(ContentLocation.TryAnchor(@"X:\docs\sub\build.tar.gz", out var file));
+
+        // Act
+        var folder = file.Folder;
+        var parent = folder.Folder;
+        var drive = parent.Folder;
+        var above = drive.Folder;
+
+        // Assert
+        Assert.Equal("build.tar.gz", file.Name);
+        Assert.Equal(".gz", file.Extension);
+        Assert.Equal(["X:/docs/sub", "X:/docs", "X:/", "X:/"], [folder.Path, parent.Path, drive.Path, above.Path]);
+        Assert.Equal(string.Empty, drive.Name);
+        Assert.True(folder.IsAnchored && drive.IsAnchored && above.IsAnchored);
+        Assert.False(drive.IsRoot);
+        Assert.True(drive.TryResolveInFolder("top.txt", out var top, out _));
+        Assert.Equal("X:/top.txt", top.Path);
+    }
+
+    /// <summary>
+    ///     Validates that a relative reference resolves against the folder of an anchored location and stays anchored: '.'
+    ///     and empty segments disappear, a '..' collapses, and a '..' above the drive root stops at it.
+    /// </summary>
+    /// <param name="reference">The reference as written.</param>
+    /// <param name="expected">The expected anchored path.</param>
+    [Theory]
+    [InlineData("b.txt", "X:/docs/sub/b.txt")]
+    [InlineData("./img//b.txt", "X:/docs/sub/img/b.txt")]
+    [InlineData("../c.txt", "X:/docs/c.txt")]
+    [InlineData("../../c.txt", "X:/c.txt")]
+    [InlineData("../../../../../../c.txt", "X:/c.txt")]
+    [InlineData(@"..\x\..\c.txt", "X:/docs/c.txt")]
+    public void ContentLocation_Anchored_TryResolve_StaysOnTheDrive(string reference, string expected)
+    {
+        // Arrange
+        var from = AnchoredOf(@"X:\docs\sub\a.md");
+
+        // Act
+        var resolved = from.TryResolve(reference, out var target, out var decision);
+        var inFolder = from.Folder.TryResolveInFolder(reference, out var same, out _);
+
+        // Assert
+        Assert.True(resolved, decision.ToString());
+        Assert.Equal(expected, target.Path);
+        Assert.True(target.IsAnchored);
+        Assert.False(target.IsEscaping);
+        Assert.True(inFolder);
+        Assert.Equal(target, same);
+    }
+
+    /// <summary>
+    ///     Validates that an anchored location is never made from text: a rooted path is refused as Rooted by
+    ///     <see cref="ContentLocation.Parse(string)"/> and <see cref="ContentLocation.TryParse"/>, a rooted reference is
+    ///     refused when resolving from an anchored location, and a relative reference cannot spell a drive (its colon is
+    ///     an alternate stream selector), so no document text can name a file on another volume without a resolver.
+    /// </summary>
+    [Fact]
+    public void ContentLocation_Anchored_NeverMadeFromText_RootedAndDriveFormsRefused()
+    {
+        // Arrange
+        var from = AnchoredOf(@"X:\docs\a.md");
+
+        // Act
+        var parsed = ContentLocation.TryParse("X:/docs/a.md", out var parsedLocation, out var parseDecision);
+        var rooted = from.TryResolve(@"Y:\b.txt", out var rootedTarget, out var rootedDecision);
+        var drive = from.TryResolve("./Y:/b.txt", out var driveTarget, out var driveDecision);
+        var thrown = Assert.Throws<PathException>(() => ContentLocation.Parse("X:/docs/a.md"));
+
+        // Assert
+        Assert.False(parsed);
+        Assert.Equal(PathFault.Rooted, parseDecision.Fault);
+        Assert.Equal(ContentLocation.Root, parsedLocation);
+        Assert.Equal(PathFault.Rooted, thrown.Fault);
+        Assert.False(rooted);
+        Assert.Equal(PathFault.Rooted, rootedDecision.Fault);
+        Assert.Equal(ContentLocation.Root, rootedTarget);
+        Assert.False(drive);
+        Assert.Equal(PathFault.AlternateStream, driveDecision.Fault);
+        Assert.Equal(ContentLocation.Root, driveTarget);
+    }
+
+    /// <summary>
+    ///     Validates that an anchored location compares by its path with the ordinal rules of every location, is not equal
+    ///     to a relative location, and has the path as its text.
+    /// </summary>
+    [Fact]
+    public void ContentLocation_Anchored_Equality_IsOrdinalOnThePath()
+    {
+        // Arrange
+        var a = AnchoredOf(@"X:\docs\a.md");
+        var same = AnchoredOf("X:/docs//a.md");
+        var otherCase = AnchoredOf(@"X:\Docs\a.md");
+        var otherDrive = AnchoredOf(@"Y:\docs\a.md");
+        var relative = ContentLocation.Parse("docs/a.md");
+
+        // Assert
+        Assert.Equal(a, same);
+        Assert.Equal(a.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(a, otherCase);
+        Assert.NotEqual(a, otherDrive);
+        Assert.NotEqual(a, relative);
+        Assert.Equal("X:/docs/a.md", a.ToString());
+    }
+
+    /// <summary>
+    ///     Anchors a resolved path, which must be a drive path.
+    /// </summary>
+    /// <param name="fullPath">The path.</param>
+    /// <returns>The anchored location.</returns>
+    private static ContentLocation AnchoredOf(string fullPath)
+    {
+        Assert.True(ContentLocation.TryAnchor(fullPath, out var location));
+        return location;
+    }
 }

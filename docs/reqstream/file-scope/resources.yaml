@@ -102,6 +102,26 @@ sections:
             tests:
               - ResourcesSubsystem_DecoratorsOverScope_ComposeWithoutWeakeningTheScope
 
+          - id: FileScope-Resources-OtherVolume
+            title: >-
+              The Resources subsystem shall resolve a rooted reference to a file on another volume than the base folder
+              of the scope as the scope reads that path, allowing it in the follow mode and, in a contained mode, only
+              under a root by identity (otherwise with the fault that any other path gets, never Unsupported), and
+              shall give the file a location that its own references resolve against, so that a tool whose working
+              folder is on another drive than its document reads the document's includes and pictures.
+            justification: |
+              Decomposes FileScope-System-ReadReferencedContent. A build agent often has the checkout on one drive and
+              the temporary folder on another, and a refusal for the volume decided nothing about safety while it made
+              every include and picture of such a document unreadable (issue 71); the scope alone decides, and the
+              location stays a usable referrer.
+            children:
+              - FileScope-Resources-ScopeResolution-OtherVolume
+              - FileScope-Resources-ScopeResolution-OtherVolumeLocation
+              - FileScope-Resources-ContentLocation-Anchored
+            tests:
+              - "windows@ResourcesSubsystem_ScopeBaseOnAnotherVolume_OverlayReadsTheFileAndItsNestedReferences"
+              - "ubuntu@ResourcesSubsystem_ScopeBaseOnAnotherVolume_OverlayReadsTheFileAndItsNestedReferences"
+
           - id: FileScope-Resources-ScopeReferences
             title: >-
               The Resources subsystem shall resolve a reference through a scope with the decisions the scope makes for

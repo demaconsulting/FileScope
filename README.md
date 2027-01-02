@@ -203,14 +203,15 @@ Requires .NET 8 or later.
 dotnet add package DemaConsulting.FileScope
 ```
 
-FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, and
-the current release is `0.4.0` (2026-12-31). A release adds to the frozen baseline in `PublicAPI.Shipped.txt` only when
-it introduces public members (a release that changes only behavior, such as 0.3.0, adds none), so the 0.4.0 additions
-(`FileAccessCommandLine`, `Scope.CreateFolder`, and `Scope.Move` with their `Try` forms) joined the baseline in
-0.4.0 and the frozen public API is now the 0.4.0 API. The [Changelog](CHANGELOG.md) lists what each release contains,
-including the behavior changes of 0.4.0. Because FileScope is stable, a tool or library that depends on it can ship
-stable versions too (NuGet refuses to pack a stable package that depends on a prerelease package, `NU5104`). See
-[Release Status][link-guide-stability] for the stability criteria.
+FileScope is stable, and its public API is frozen: `0.1.0` (2026-12-15) was the first stable release, and the current
+release is `0.4.1` (2027-01-01). A release adds to the frozen baseline in `PublicAPI.Shipped.txt` only when it
+introduces public members (a release that changes only behavior, such as 0.3.0 or the 0.4.1 bug fix, adds none), so the
+0.4.0 additions (`FileAccessCommandLine`, `Scope.CreateFolder`, and `Scope.Move` with their `Try` forms) joined the
+baseline in 0.4.0 and the frozen public API is still the 0.4.0 API. The [Changelog](CHANGELOG.md) lists what each
+release contains, including the behavior changes of 0.4.0 and the 0.4.1 fix for reading a file on another volume.
+Because FileScope is stable, a tool or library that depends on it can ship stable versions too (NuGet refuses to pack a
+stable package that depends on a prerelease package, `NU5104`). See [Release Status][link-guide-stability] for the
+stability criteria.
 
 To keep new code from bypassing FileScope, enable the opt-in banned-API list: set
 `<FileScopeBannedApis>true</FileScopeBannedApis>` in your project and reference the

@@ -15,6 +15,48 @@ internal static class ScopeTestExtensions
         scope.TryReadAllText(path, out var text, out var decision) ? "read:" + text : "refused:" + decision.Fault;
 
     /// <summary>
+    ///     Reads a file through the scope's stream entry point (<see cref="Scope.TryOpenRead"/>), returning its text or the
+    ///     refusal fault, in the form of <see cref="Outcome(Scope, string)"/>.
+    /// </summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="path">The path as written.</param>
+    /// <returns>"read:{text}" when allowed, otherwise "refused:{fault}".</returns>
+    public static string StreamOutcome(this Scope scope, string path)
+    {
+        if (!scope.TryOpenRead(path, out var file, out var decision))
+        {
+            return "refused:" + decision.Fault;
+        }
+
+        using (file)
+        {
+            using var reader = new StreamReader(file.Stream);
+            return "read:" + reader.ReadToEnd();
+        }
+    }
+
+    /// <summary>
+    ///     Reads a file through the scope as a resource resolver (<see cref="Scope.TryOpen"/>, a reference from the root),
+    ///     returning its text or the refusal fault, in the form of <see cref="Outcome(Scope, string)"/>.
+    /// </summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="reference">The reference as written.</param>
+    /// <returns>"read:{text}" when allowed, otherwise "refused:{fault}".</returns>
+    public static string ResolverOutcome(this Scope scope, string reference)
+    {
+        if (!scope.TryOpen(reference, ContentLocation.Root, out var resource, out var decision))
+        {
+            return "refused:" + decision.Fault;
+        }
+
+        using (resource)
+        {
+            using var reader = new StreamReader(resource.Stream);
+            return "read:" + reader.ReadToEnd();
+        }
+    }
+
+    /// <summary>
     ///     Writes a file through a scope, returning "written" or the refusal fault.
     /// </summary>
     /// <param name="scope">The scope.</param>

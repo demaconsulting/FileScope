@@ -39,11 +39,29 @@ internal sealed record Observation(bool Allowed, bool Config, string Fault, stri
 }
 
 /// <summary>
+///     Where the base folder of a scope and the files of a scenario lie, in volumes.
+/// </summary>
+internal enum Placement
+{
+    /// <summary>Everything is on one volume: the base folder is the root of the tree, as the matrix says.</summary>
+    SameVolume,
+
+    /// <summary>The base folder is on another volume than the files, which are named by their real paths.</summary>
+    BaseElsewhere,
+
+    /// <summary>The base folder is on the first volume and the files and the roots are named on the other one.</summary>
+    FileElsewhere,
+}
+
+/// <summary>
 ///     Builds the fixture of a scenario of the security matrix, runs its operation through the public API of a real
 ///     scope, and reads the effect back from the tree.
 /// </summary>
 internal static class SecurityMatrixExecutor
 {
+    /// <summary>The form of a read that goes through the resolver entry point, <c>Scope.TryOpen</c>.</summary>
+    public const int ResolverForm = 2;
+
     /// <summary>The contents the fixtures use.</summary>
     private const string Original = "ORIG";
 
@@ -58,7 +76,9 @@ internal static class SecurityMatrixExecutor
     public static int Forms(string? op) => op switch
     {
         "write" => 5,
-        "read" => 2,
+
+        // TryReadAllText, TryOpenRead, and the resolver entry point (TryOpen): every way to read must agree
+        "read" => 3,
         _ => 1,
     };
 
@@ -69,10 +89,13 @@ internal static class SecurityMatrixExecutor
     /// <param name="level">The level.</param>
     /// <param name="options">The options of the scope.</param>
     /// <param name="form">The form of the operation, from 0 to <see cref="Forms"/> minus one.</param>
+    /// <param name="placement">Where the base folder of the scope and the files of the scenario lie, in volumes.</param>
     /// <returns>The observation.</returns>
-    public static Observation Run(ScenarioSpec scenario, LinkMode level, IReadOnlyList<string> options, int form)
+    public static Observation Run(ScenarioSpec scenario, LinkMode level, IReadOnlyList<string> options, int form, Placement placement = Placement.SameVolume)
     {
         using var fixture = Fixture.Build(scenario);
+        fixture.Placement = placement;
+        scenario.Path = fixture.Rewrite(scenario.Path);
         var before = Snapshot.Take(fixture);
 
         Scope scope;
@@ -153,6 +176,18 @@ internal static class SecurityMatrixExecutor
         {
             case "read" when form == 0:
                 scope.TryReadAllText(path, out text, out decision);
+                break;
+            case "read" when form == ResolverForm:
+                // The resolver entry point: a reference from the root, which must decide as the path does
+                if (scope.TryOpen(path, ContentLocation.Root, out var resource, out decision))
+                {
+                    using (resource)
+                    {
+                        using var reader = new StreamReader(resource.Stream);
+                        text = reader.ReadToEnd();
+                    }
+                }
+
                 break;
             case "read":
                 if (scope.TryOpenRead(path, out var file, out decision))
@@ -405,6 +440,12 @@ internal static class SecurityMatrixExecutor
         /// <summary>Gets or sets the folder on another volume, or null.</summary>
         public string? OtherFolder { get; set; }
 
+        /// <summary>Gets or sets where the base folder of the scope and the files of the scenario lie, in volumes.</summary>
+        public Placement Placement { get; set; }
+
+        /// <summary>The folder on the other volume that is the base of the scope, created once, or null.</summary>
+        private string? _otherBase;
+
         /// <summary>Gets or sets the key of the final name in a snapshot, or null.</summary>
         public string? FinalKey { get; set; }
 
@@ -461,26 +502,71 @@ internal static class SecurityMatrixExecutor
         {
             var readOnly = options.Contains("read-only");
             var hard = options.Contains("allow-hard-links");
-            if (Roots is not null && (level != LinkMode.Follow || withRoots))
+            var accept = options.Contains("accept-reduced");
+            var baseFolder = BaseFolder();
+            var contained = level != LinkMode.Follow || withRoots;
+            if (Roots is not null && contained)
             {
-                return Tree.OpenScopeRoots(level, Roots, Primitives, allowHardLinks: hard, readOnly: readOnly);
+                return Tree.OpenScopeRoots(level, [.. Roots.Select(Named)], Primitives, allowHardLinks: hard, readOnly: readOnly, baseDirectory: baseFolder, acceptReducedGuarantees: accept);
+            }
+
+            if (Placement == Placement.FileElsewhere && contained)
+            {
+                // The root is named on the volume where the files are named
+                return Tree.OpenScopeRoots(level, [Named(Tree.Root)], Primitives, allowHardLinks: hard, readOnly: readOnly, baseDirectory: baseFolder, acceptReducedGuarantees: accept);
             }
 
             return Tree.OpenScope(
                 level,
                 Primitives,
                 allowHardLinks: hard,
-                acceptReducedGuarantees: options.Contains("accept-reduced"),
-                readOnly: readOnly);
+                acceptReducedGuarantees: accept,
+                readOnly: readOnly,
+                baseDirectory: baseFolder);
+        }
+
+        /// <summary>
+        ///     Gives the base folder of the scope: the root of the tree, or a folder on the other volume.
+        /// </summary>
+        /// <returns>The folder.</returns>
+        private string BaseFolder() =>
+            Placement == Placement.BaseElsewhere ? _otherBase ??= CrossVolume.CreateBaseFolder() : Tree.Root;
+
+        /// <summary>
+        ///     Names a real path of the tree on the volume where the files of the scenario are named.
+        /// </summary>
+        /// <param name="realPath">The real path.</param>
+        /// <returns>The path on the other drive for the file-elsewhere placement; otherwise the path as it is.</returns>
+        private string Named(string realPath) =>
+            Placement == Placement.FileElsewhere && CrossVolume.TrySpell(realPath, out var spelled) ? spelled : realPath;
+
+        /// <summary>
+        ///     Rewrites the path of a scenario for a placement across volumes: a path relative to the base folder becomes the
+        ///     path of the same file in the tree, so the scope reaches it as a rooted path on another volume than its base
+        ///     folder, and a file-elsewhere placement names it on the other drive. A path of the same volume is unchanged.
+        /// </summary>
+        /// <param name="path">The path as the scenario gives it, with its tokens expanded.</param>
+        /// <returns>The path to pass to the scope.</returns>
+        public string? Rewrite(string? path)
+        {
+            if (path is null || Placement == Placement.SameVolume)
+            {
+                return path;
+            }
+
+            return Named(Path.IsPathRooted(path) ? path : Path.Join(Tree.Root, path));
         }
 
         /// <inheritdoc/>
         public void Dispose()
         {
             Tree.Dispose();
-            if (OtherFolder is not null && Directory.Exists(OtherFolder))
+            foreach (var folder in new[] { OtherFolder, _otherBase })
             {
-                Directory.Delete(OtherFolder, recursive: true);
+                if (folder is not null && Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, recursive: true);
+                }
             }
         }
 

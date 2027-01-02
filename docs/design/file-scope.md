@@ -658,7 +658,8 @@ scope):
    stream, a drive-relative path, blank text, a control character) before any lookup; a layer of an overlay does this
    first, so no layer below is called.
 3. **Locate**: a relative reference is resolved lexically against the folder of the referrer (`ContentLocation`); a
-   rooted one ignores the referrer.
+   rooted one ignores the referrer, and its location is relative to the base folder, or anchored at its drive when the
+   file is on another volume than the base folder (release 0.4.1).
 4. **Open**: a scope opens the path relative to its base folder with `Scope.TryOpenRead`, so the decision on the opened
    handle (roots, link mode, hard links, locality) is the Policy subsystem's; memory looks the location up under its
    lock and reports `Rooted` and `Escapes` for forms it has no namespace for.

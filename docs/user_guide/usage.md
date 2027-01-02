@@ -338,8 +338,18 @@ search. The scope refuses what is never a local file before it touches the file 
 (`https://example.com/logo.png`) is `RemoteRefused` and is never fetched, and a network (UNC) path, a device path, an
 alternate data stream, a drive-relative path, a reference with a control character, and a `data:` URI are refused too.
 A reference with `..` above the base folder is allowed in the `follow` mode and refused with `OutsideRoots` in the
-`within` and `block` modes. A rooted reference ignores the referrer: the `follow` mode allows it, and a contained scope
-only under a root. Fragments (`#page=2`) and percent escapes are not decoded; they belong to the consumer, which knows
+`within` and `block` modes. A rooted reference ignores the referrer and is decided exactly as the same path of
+`TryOpenRead`: the `follow` mode allows it, and a contained scope only under a root, by identity, on whatever volume
+it is. A file on another volume than the base folder (on Windows, another drive, as when the checkout is on `D:` and
+the scope's base folder, the working folder, is on `C:`) is therefore read like any other; since 0.4.1 it is no longer
+refused as `Unsupported` (issue 71). Its `Location` is anchored at its drive, for example `X:/docs/build.log`: the path
+as written, with forward slashes, never a link target. It is a referrer like any other, so `TryOpen("img/a.png",
+image.Location, ...)` reads the file next to it and a `..` stops at the drive root, but it is not a relative logical
+path, so `ContentLocation.Parse` refuses it as `Rooted`; a consumer that needs a display name takes `Location.Name`, and
+the real path is in `Resource.Identity` (which is never for display). On Linux and macOS a mount is a folder and every
+path has a location relative to the base folder, so nothing is anchored there. `TryOpen` still refuses the text that
+is never a reference to a local file (a device path such as `\\?\C:\x`, a network path, a URL), which `TryOpenRead`
+takes as host paths. Fragments (`#page=2`) and percent escapes are not decoded; they belong to the consumer, which knows
 its own link syntax.
 
 ### Reading From Memory

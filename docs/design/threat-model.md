@@ -169,7 +169,7 @@ opened from, so a contained walk never crosses onto another mount unless that mo
 
 ## Mitigations
 
-The table shows, for each capability, what FileScope 0.4.0 (released 2026-12-31) does in each mode. "Refused" means the
+The table shows, for each capability, what FileScope 0.4.1 (released 2027-01-01) does in each mode. "Refused" means the
 operation fails with a fault and nothing outside the roots is touched. Only controls that exist in the released API
 appear as mitigations. One control of the approved design is **planned and not provided**: the in-place rewrite with
 change detection (`Scope.ReplaceInPlace`); the member does not exist in the API. The row for T13 therefore says "not
@@ -661,10 +661,13 @@ is hostile input. One classifier refuses, before any lookup and in every mode, w
 (never fetched), a network path, a device path, a stream selector, a drive-relative path, empty text, and text with a
 control character, and a `file:` URI is decoded and classified again so that an escaped form cannot smuggle one in. A
 reference that passes is read through `Scope.TryOpenRead`, so it gets every handle-based decision of a path (roots, link
-mode, hard links, locality) and adds no new route around them. A layer or decorator above a scope never turns a refusal
-into an allowance: only a miss, and `Rooted` or `Escapes` from the one resolver that declares it has no such namespace
-(memory), fall through an overlay, and any other refusal, including `Rooted` and `Escapes` from a resolver that owns
-those forms, is final. A host's own resolver is outside this model: it is as safe as the host makes it.
+mode, hard links, locality) and adds no new route around them, on whatever volume the file is: a rooted reference to
+another volume than the base folder is decided by the roots by identity, as on one volume (before 0.4.1 it was refused
+as `Unsupported` in every mode, which decided nothing about safety and is removed, issue 71). The location of the
+resource is a name for the consumer and never an input of a decision. A layer or decorator above a scope never turns a
+refusal into an allowance: only a miss, and `Rooted` or `Escapes` from the one resolver that declares it has no such
+namespace (memory), fall through an overlay, and any other refusal, including `Rooted` and `Escapes` from a resolver
+that owns those forms, is final. A host's own resolver is outside this model: it is as safe as the host makes it.
 
 ### Scratch Link Fixtures
 

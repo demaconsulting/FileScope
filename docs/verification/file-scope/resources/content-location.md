@@ -61,3 +61,21 @@ with `ArgumentNullException` everywhere text is taken.
   URL is `RemoteRefused`; a UNC path is `NetworkRefused`; a stream selector is `AlternateStream`; empty text is
   `InvalidName`; the target is the root.
 - `ContentLocation_Resolve_BlankAfterNormalization_Refused` - as above.
+
+**FileScope-Resources-ContentLocation-Anchored** (the anchored location of a file on another volume than the base
+folder; the unit tests run on every platform, because the form is a string rule and no file system is touched):
+
+- `ContentLocation_TryAnchor_DrivePaths_AreAnchoredOthersAreNot` - `X:\docs\build.log` is `X:/docs/build.log`, the part
+  after the drive is normalized (`.`, empty segments, `..`), a `..` above the drive is dropped, the drive letter is kept
+  as written, and a path without a drive, a drive-relative path, a UNC path, a stream selector, and empty text are not
+  anchored; an anchored location is not the root and not escaping.
+- `ContentLocation_Anchored_Parts_EndAtTheDriveRoot` - name and extension are those of the file, and the folder chain
+  ends at `X:/`, which is its own folder.
+- `ContentLocation_Anchored_TryResolve_StaysOnTheDrive` - references against the folder of an anchored location
+  (`b.txt`, `./img//b.txt`, `../c.txt`, a `..` chain longer than the path, a backslash form) give anchored locations,
+  and `TryResolve` and `TryResolveInFolder` agree.
+- `ContentLocation_Anchored_NeverMadeFromText_RootedAndDriveFormsRefused` - `Parse` and `TryParse` refuse `X:/docs/a.md`
+  with `Rooted`, resolving a rooted reference from an anchored location is `Rooted`, and a relative reference cannot
+  spell a drive (`./Y:/b.txt` is `AlternateStream`), so no text names an anchored location.
+- `ContentLocation_Anchored_Equality_IsOrdinalOnThePath` - equal spellings are equal with equal hash codes; a different
+  case, a different drive, and a relative location with the same segments are not equal; `ToString` is the path.

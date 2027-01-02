@@ -680,7 +680,11 @@ Three ideas set it apart from reading a path:
 - **A scope decides as it does for a read.** `Scope.TryOpen` resolves the reference against the folder of the referrer
   and opens the file as `TryOpenRead` does, so every decision (roots, link mode, hard links, mounts, network and unknown
   file systems) is made on the opened handle, with no gap between a check and the open. A `..` above the base folder is
-  allowed in the `follow` mode and is `OutsideRoots` in the `within` and `block` modes.
+  allowed in the `follow` mode and is `OutsideRoots` in the `within` and `block` modes. The volume of the file makes no
+  difference: a rooted reference to another drive than the base folder is read in the `follow` mode and, in a contained
+  mode, only under a root (since 0.4.1; before, it was refused as `Unsupported` in every mode, issue 71). Such a file
+  has no path relative to the base folder, so its `Location` is anchored at its drive (`X:/docs/build.log`, the path as
+  written); a reference of that file resolves next to it, and `ContentLocation.Parse` still refuses a rooted path.
 
 A resolver may be a `Scope`, a `MemoryResources`, a decorator that wraps another resolver (`Overlay`, `WithLimits`,
 `Recording`, `Filter`, `WithSearchFolders`, and `WithCancellation`), or an implementation of a host. A decorator never

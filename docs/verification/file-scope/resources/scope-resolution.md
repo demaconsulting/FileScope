@@ -24,6 +24,17 @@ each platform-specific scenario with a source filter (`windows@`, `ubuntu@`, `ma
 scenario has no evidence for it and the requirement is not satisfied there. Case sensitivity is probed on the test
 folder (`TestTree.IgnoresCase`) instead of assumed from the operating system.
 
+**A second volume** (`Support/CrossVolume.cs`, for the `OtherVolume` scenarios): on Windows a free drive letter is
+mapped to the temporary folder with `subst` (no privilege and no second disk needed; removed when the test process
+exits), so that one folder has two spellings on two drives and the tests can prove that a decision is made on the file
+and never on the text of a path; a real second drive is not assumed and was not available when the tests were written
+(the defect is a comparison of drive roots, so a mapped drive reproduces it). On Linux the second volume is a folder of
+`/dev/shm` (tmpfs) when it is another mount than the temporary folder; there only the base folder can be placed on it,
+and a path always has a location relative to the base folder, so those tests guard that the entry points keep agreeing
+and the anchored-location scenarios run on Windows only. On macOS, and anywhere neither is possible, the tests skip
+with the reason, and ReqStream links each scenario with the source filters `windows@` and `ubuntu@` only, so a platform
+that skips has no evidence (as for the platform-name scenarios).
+
 #### Acceptance Criteria
 
 Every scenario gives the expected resource or fault in every link mode on every platform, nothing outside the roots is
@@ -117,6 +128,54 @@ the others; the requirement links them with platform source filters, so the evid
   `HardLinkRefused` in the within and block modes.
 - `ScopeResolution_TryOpen_HardLinkAllowedByScope_Opens` - a scope created to allow hard links opens it in the block
   mode.
+
+**FileScope-Resources-ScopeResolution-OtherVolume** (tests in
+`test/DemaConsulting.FileScope.Tests/Resources/ScopeResolutionVolumeTests.cs`, class `ScopeResolutionVolumeTests`, and
+in `FileScopeTests.SecurityMatrix.cs`; the second volume is described in the environment below; every test skips, with
+the reason, on a machine that has none). Each test runs the resolver and `Scope.TryOpenRead` (and `TryReadAllText`) on
+the same path and requires the same outcome:
+
+- `ScopeResolution_TryOpen_OtherVolumeFollow_ReadsAsTryOpenReadDoes` - in the follow mode a rooted file on another
+  volume is read with its content and the real path as identity, with the base folder on the other volume and (Windows)
+  with the file named on the other drive.
+- `ScopeResolution_TryOpen_OtherVolumeUnderARoot_Allowed` - in the within and block modes the file under a root is read,
+  in both directions.
+- `ScopeResolution_TryOpen_OtherVolumeOutsideTheRoots_OutsideRootsNeverUnsupported` - a file under no root is
+  `OutsideRoots` in the within and block modes (never `Unsupported`) and is read in the follow mode, in both directions.
+- `ScopeResolution_TryOpen_OtherVolumeThroughALink_FollowedOrRefusedAsOnOneVolume` - a folder link to the outside is
+  followed in the follow mode, `OutsideRoots` in the within mode, and `LinkRefused` in the block mode; a link that stays
+  under the root is followed in the follow and within modes and `LinkRefused` in the block mode.
+- `ScopeResolution_TryOpen_OtherVolumeMountInsideARoot_MountCrossingWhereTheRulesSay` - a mount injected inside the root
+  is `MountCrossing` in the within and block modes and is read in the follow mode, with the base folder on the other
+  volume.
+- `ScopeResolution_TryOpen_RootAndFileSpelledOnDifferentDrives_DecidedByIdentity` - a root named on the second drive
+  contains the file named on the first or on the second, and a file outside it is `OutsideRoots` under either name, with
+  the base folder on the first drive (Windows). The converse (a root named on the first drive and a file named through
+  the second, a drive that shows a folder rather than a whole volume) is refused by `TryOpenRead` and the resolver
+  alike; it is a limit of a mapped drive, is not specific to this fix, and is not pinned.
+- `FileScope_SecurityMatrix_ReadCells_BaseOnAnotherVolume_GiveTheRecordedDecisionThroughEveryEntryPoint` and
+  `FileScope_SecurityMatrix_ReadCells_FilesOnAnotherVolume_GiveTheRecordedDecisionThroughEveryEntryPoint` - every cell
+  of the security matrix that has a read scenario (plain file, folder walk, links inside and out, escapes, hard links,
+  mounts, network file systems, the name rules), at every level, with the paths rewritten to rooted paths and the base
+  folder of the scope on another volume (first test) or the files and roots named on the other drive (second test,
+  Windows only), through `TryReadAllText`, `TryOpenRead`, and the resolver: each gives the decision and the effect the
+  cell records for one volume. Rows that name the extended-length form (`\\?\`) run through the two host-path entry
+  points only (see the decision record in the design). The same read cells run through all three entry points on one
+  volume in the existing matrix facts.
+
+**FileScope-Resources-ScopeResolution-OtherVolumeLocation**:
+
+- `ScopeResolution_TryOpen_OtherVolume_LocationIsTheAnchoredPathOnWindows` - a file named through a link has the
+  location `X:/...` as written (Windows; not the link target, not the real path, `IsAnchored`, refused by
+  `ContentLocation.TryParse` with `Rooted`), its name and extension, and the real path as identity; elsewhere the
+  location is escaping and relative to the base folder.
+- `ScopeResolution_TryOpen_OtherVolume_NestedReferencesResolveNextToTheFile` - `b.txt` and `../c.txt` from the location
+  of `docs/sub/a.md` read the file next to it and the file above it (never a file of the same name in the base folder's
+  tree), with the same kind of location and the same folder.
+- `ScopeResolution_TryOpen_OtherVolume_ParentSegmentsStopAtTheDriveRoot` - eighty `../` from an anchored referrer end at
+  the drive root (`NotFound`, and `TryResolve` gives `X:/nothing-here.txt`), never a path of the base folder (Windows).
+- `ScopeResolution_TryOpen_OtherVolumeNestedReference_DecidedByTheRoots` - from an anchored referrer the sibling under
+  the root is read and a reference out of the root is `OutsideRoots` (Windows).
 
 **FileScope-Resources-ScopeResolution-Identity**:
 

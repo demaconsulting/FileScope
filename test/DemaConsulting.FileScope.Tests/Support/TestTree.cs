@@ -421,6 +421,7 @@ internal sealed class TestTree : IDisposable
     /// </param>
     /// <param name="readOnly">True for a read-only scope.</param>
     /// <param name="durability">What the scope's atomic writes promise after a power loss.</param>
+    /// <param name="baseDirectory">The base folder of the scope, or <see langword="null"/> for this tree's root.</param>
     /// <returns>The scope; dispose it before the tree.</returns>
     public Scope OpenScope(
         LinkMode mode,
@@ -429,12 +430,13 @@ internal sealed class TestTree : IDisposable
         bool allowHardLinks = false,
         bool acceptReducedGuarantees = false,
         bool readOnly = false,
-        Durability durability = Durability.Durable)
+        Durability durability = Durability.Durable,
+        string? baseDirectory = null)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var options = new ScopeOptions
         {
-            BaseDirectory = Root,
+            BaseDirectory = baseDirectory ?? Root,
             LinkMode = mode,
             Roots = mode == LinkMode.Follow ? [] : [Root],
             AllowHardLinks = allowHardLinks,
@@ -481,6 +483,8 @@ internal sealed class TestTree : IDisposable
     /// <param name="useKernelFastPath">False to force the component walk.</param>
     /// <param name="allowHardLinks">True to allow hard-linked files.</param>
     /// <param name="readOnly">True for a read-only scope.</param>
+    /// <param name="baseDirectory">The base folder of the scope, or <see langword="null"/> for this tree's root.</param>
+    /// <param name="acceptReducedGuarantees">True to accept reduced guarantees (always accepted for the managed primitives).</param>
     /// <returns>The scope; dispose it before the tree.</returns>
     public Scope OpenScopeRoots(
         LinkMode mode,
@@ -488,16 +492,18 @@ internal sealed class TestTree : IDisposable
         IFileSystemPrimitives? primitives = null,
         bool useKernelFastPath = true,
         bool allowHardLinks = false,
-        bool readOnly = false)
+        bool readOnly = false,
+        string? baseDirectory = null,
+        bool acceptReducedGuarantees = false)
     {
         primitives ??= FileSystemPrimitives.ForCurrentPlatform();
         var options = new ScopeOptions
         {
-            BaseDirectory = Root,
+            BaseDirectory = baseDirectory ?? Root,
             LinkMode = mode,
             Roots = roots,
             AllowHardLinks = allowHardLinks,
-            AcceptReducedGuarantees = primitives is ManagedPrimitives,
+            AcceptReducedGuarantees = acceptReducedGuarantees || primitives is ManagedPrimitives,
             ReadOnly = readOnly,
         };
         return Scope.Create(options, primitives, useKernelFastPath);
