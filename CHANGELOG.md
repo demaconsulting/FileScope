@@ -31,10 +31,12 @@ shipped baseline (`PublicAPI.Shipped.txt`) does not move: the frozen public API 
     slashes and its drive (`X:/docs/build.log`), never a link target; the real path stays in `Resource.Identity`. It is
     a working referrer: `Name` and `Extension` are the file's, `Folder` ends at the drive root (`X:/`), a relative
     reference resolves next to the file and stays on the drive (a `..` stops at the root), and the result is decided by
-    the roots. It is unique per file, so a consumer may key a cache by it or pass it to `Path.GetFullPath`.
-    `ContentLocation.Parse` and `TryParse` still refuse a rooted path (`Rooted`), so text in a document can never name
-    an anchored location and a consumer that turns a location back into text gets a refusal, not a wrong file. A
-    consumer that displays the location as a source name shows the path as it was written.
+    the roots. It names a path spelling, not a file: two spellings of one file (through a link and through its real
+    path) are two locations, so a consumer that must treat them as one file keys by `Resource.Identity`; a location is a
+    fine key for a name, and it can be passed to `Path.GetFullPath`. `ContentLocation.Parse` and `TryParse` still refuse
+    a rooted path (`Rooted`), so text in a document can never name an anchored location and a consumer that turns a
+    location back into text gets a refusal, not a wrong file. A consumer that displays the location as a source name
+    shows the path as it was written.
   - **Windows only.** On Linux and macOS a mount is a folder and every path has a location relative to the base folder,
     so nothing is anchored and nothing changes there; the tests for a second mount guard that the entry points agree.
   - **What did not change.** `TryOpen` still classifies the text of a reference and refuses what is never a reference to

@@ -507,7 +507,7 @@ internal static class SecurityMatrixExecutor
             var contained = level != LinkMode.Follow || withRoots;
             if (Roots is not null && contained)
             {
-                return Tree.OpenScopeRoots(level, [.. Roots.Select(Named)], Primitives, allowHardLinks: hard, readOnly: readOnly, baseDirectory: baseFolder);
+                return Tree.OpenScopeRoots(level, [.. Roots.Select(Named)], Primitives, allowHardLinks: hard, readOnly: readOnly, baseDirectory: baseFolder, acceptReducedGuarantees: accept);
             }
 
             if (Placement == Placement.FileElsewhere && contained)
