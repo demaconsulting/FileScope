@@ -3,7 +3,7 @@
 This document provides the design for FileScope, a dependency-free .NET library that gives tools, agent hosts, and
 their tests one consistent, safe way to work with the file system.
 
-> **Status: released as 0.4.0; partly implemented.** The owner decided the design's decisions on 2026-12-04 (see
+> **Status: released as 0.4.1; partly implemented.** The owner decided the design's decisions on 2026-12-04 (see
 > *Decisions*). The first implementation step delivered the Paths subsystem (without `ConfigLocator` and
 > `VariableExpander`), the read side of the Primitives subsystem, and the contained-read core of the Policy subsystem.
 > The second step delivered the public `Scope` facade with `ScopeOptions` (the Policy subsystem except
@@ -36,11 +36,13 @@ their tests one consistent, safe way to work with the file system.
 > (issue 60): the one parser, help text, message set, and content-scope factory of the shared `--file-access` and
 > `--allow-root` options, whose scopes never accept reduced guarantees or hard links, and `Scope.CreateFolder` and
 > `Scope.Move`; its additions join the shipped baseline (`PublicAPI.Shipped.txt`) in 0.4.0, so the frozen public API is
-> now the 0.4.0 API (the 0.3.0 surface plus the 0.4.0 additions). The 0.4.0 release also changes behavior: a root inside
-> another root is opened through it under the link mode (issue 54; which root is inside which is decided by the identity
-> of the folders a root's path passes, never by spelling; and where an absolute link target lands is decided the same
-> way), a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder` and
-> `Scope.TryCreateFolder` create a folder and its missing parents relative to verified folder handles (issue 56,
+> now the 0.4.0 API (the 0.3.0 surface plus the 0.4.0 additions). The 0.4.1 release (2027-01-01) is a bug fix with no
+> API change: a rooted reference on another volume than the base folder is read by `Scope.TryOpen` as `TryOpenRead`
+> reads it (issue 71; see the decision record in *ScopeResolution*). The 0.4.0 release also changes behavior: a root
+> inside another root is opened through it under the link mode (issue 54; which root is inside which is decided by the
+> identity of the folders a root's path passes, never by spelling; and where an absolute link target lands is decided
+> the same way), a write follows the scope's link mode at the final name (issue 55, decision C13), `Scope.CreateFolder`
+> and `Scope.TryCreateFolder` create a folder and its missing parents relative to verified folder handles (issue 56,
 > decision C15), `Scope.Move` and `Scope.TryMove` move or rename a file, a folder, or a link as a name relative to
 > verified folder handles at both ends, never following a link and never copying (issue 57, decision C15), and `Delete`
 > acts on the name under the owner's rules G1 and G2 of decision C14: at `Block` a link is refused and never removed,

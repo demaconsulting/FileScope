@@ -4,10 +4,12 @@ All notable changes to `DemaConsulting.FileScope` are recorded here, newest firs
 release (BuildMark) list every change with its pull request or issue; this file is the curated, user-facing record.
 The versioning and API policy are in the User Guide chapter *Release Status and the Path to a Stable Version*.
 
-## 0.4.1 (unreleased)
+## 0.4.1 (2027-01-01)
 
 A bug-fix release. `Scope.TryOpen`, the entry point of the resource resolver, no longer refuses a rooted reference on
-another volume than the scope's base folder. The public API does not change and no `PathFault` value is added.
+another volume than the scope's base folder. The public API does not change, no `PathFault` value is added, and the
+shipped baseline (`PublicAPI.Shipped.txt`) does not move: the frozen public API stays the 0.4.0 API. It closes issue
+71 (see *Issues closed by 0.4.1*).
 
 ### Fixes in 0.4.1
 
@@ -44,6 +46,11 @@ another volume than the scope's base folder. The public API does not change and 
     tests cover the comparison of drive roots, not a real second volume. The read cells of the security matrix run
     through `TryReadAllText`, `TryOpenRead`, and `TryOpen`, with the base folder and the files on different volumes, at
     every level.
+
+### Issues closed by 0.4.1
+
+- Issue 71: `Scope.TryOpen` refused a rooted path on another volume than the base folder (cross-drive includes and
+  images failed).
 
 ## 0.4.0 (2026-12-31)
 

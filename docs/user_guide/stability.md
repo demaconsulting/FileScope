@@ -1,11 +1,12 @@
 # Release Status and the Path to a Stable Version
 
-FileScope is stable. The current release is `0.4.0` (2026-12-31); the first stable release was `0.1.0` (2026-12-15),
-and the versions before it were prereleases such as `0.1.0-beta.N`. The public API is frozen in
-`PublicAPI.Shipped.txt`: a breaking change to a shipped member needs a new major version, and additions are minor
-changes, as in `0.2.0` and `0.4.0`; an addition that changes no existing behavior can also ship in a patch release,
-as `0.2.1` did. The 0.4.0 additions joined the shipped baseline in 0.4.0, so the frozen public API is now the 0.4.0 API.
-`CHANGELOG.md` lists what each release contains.
+FileScope is stable. The current release is `0.4.1` (2027-01-01); the first stable release was `0.1.0` (2026-12-15), and
+the versions before it were prereleases such as `0.1.0-beta.N`. The public API is frozen in `PublicAPI.Shipped.txt`: a
+breaking change to a shipped member needs a new major version, and additions are minor changes, as in `0.2.0` and
+`0.4.0`; an addition that changes no existing behavior can also ship in a patch release, as `0.2.1` did; a bug fix that
+changes no public member, such as `0.4.1`, ships in a patch release and leaves the baseline as it is. The 0.4.0
+additions joined the shipped baseline in 0.4.0, so the frozen public API is still the 0.4.0 API. `CHANGELOG.md` lists
+what each release contains.
 
 ## Consequence for Packages That Depend on FileScope
 
@@ -352,10 +353,10 @@ documentation.) The files keep one declaration per line, start with `#nullable e
   points to the command-line contract (*Command-Line Contract*). The write, `Delete`, root, and link rules leave the
   follow level unchanged; name validation and glob patterns apply at every level. See *Behavior changes in
   0.4.0* above and `CHANGELOG.md`.
-- **0.4.1 (unreleased, bug fix)**: no public API change and no new `PathFault` value. `Scope.TryOpen` no longer refuses
-  a rooted reference on another volume than the base folder with `Unsupported` (issue 71): it is decided exactly as
-  `TryOpenRead` decides the path, and the `Resource.Location` of such a file (Windows drives) is anchored at its drive
-  (`X:/docs/build.log`). See `CHANGELOG.md`.
+- **0.4.1 (stable, 2027-01-01, bug fix)**: no public API change and no new `PathFault` value. `Scope.TryOpen` no longer
+  refuses a rooted reference on another volume than the base folder with `Unsupported` (issue 71): it is decided exactly
+  as `TryOpenRead` decides the path, and the `Resource.Location` of such a file (Windows drives) is anchored at its
+  drive (`X:/docs/build.log`). See `CHANGELOG.md`.
 
-`CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, 0.2.1, 0.3.0, and 0.4.0
+`CHANGELOG.md` in the repository root records every release, including the 0.1.0, 0.2.0, 0.2.1, 0.3.0, 0.4.0, and 0.4.1
 content; the generated build notes of each release list its changes in detail.
